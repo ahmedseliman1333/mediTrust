@@ -1180,7 +1180,7 @@ function Company({
                   <input
                     name="accentColor"
                     type="color"
-                    defaultValue={shown.company.accentColor ?? "#117861"}
+                    defaultValue={shown.company.accentColor ?? "#163569"}
                   />
                 </label>
                 <button disabled={saving}>حفظ الإعدادات</button>

@@ -24,6 +24,8 @@ const mfaAcr = String.fromEnvironment(
   defaultValue: 'medical-mfa',
 );
 const redirect = 'com.medicalportal.mobile:/oauth2redirect';
+const brandBlue = Color(0xff163569);
+const brandBlueTint = Color(0xffbcd4fa);
 const localAccounts =
     kDebugMode && bool.fromEnvironment('PORTAL_LOCAL_ACCOUNTS');
 
@@ -69,7 +71,8 @@ class MedicalPortal extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff117861)),
+      colorScheme: ColorScheme.fromSeed(seedColor: brandBlue)
+          .copyWith(primary: brandBlue),
     ),
     builder: (_, child) =>
         Directionality(textDirection: TextDirection.rtl, child: child!),
@@ -830,7 +833,6 @@ class SignInView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const brand = Color(0xff143c32);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 500),
@@ -840,7 +842,7 @@ class SignInView extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: brand,
+                color: brandBlue,
                 borderRadius: BorderRadius.circular(24),
               ),
               child: Column(
@@ -848,14 +850,14 @@ class SignInView extends StatelessWidget {
                 children: [
                   const Icon(
                     Icons.health_and_safety_outlined,
-                    color: Color(0xffc0edde),
+                    color: brandBlueTint,
                     size: 38,
                   ),
                   const SizedBox(height: 16),
                   Text(
                     'ملفي',
                     style: theme.textTheme.labelLarge?.copyWith(
-                      color: const Color(0xffc0edde),
+                      color: brandBlueTint,
                     ),
                   ),
                   const SizedBox(height: 6),

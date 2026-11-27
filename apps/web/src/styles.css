@@ -7,8 +7,10 @@
   font-synthesis: none;
   --navy: #102632;
   --muted: #435b64;
-  --green: #117861;
-  --pale: #daefe7;
+  --primary: #163569;
+  --primary-hover: #102a55;
+  --primary-soft: #bcd4fa;
+  --pale: #e2ecfb;
   --line: #cfdddd;
 }
 * {
@@ -55,7 +57,7 @@ button,
   min-height: 44px;
   border: 1px solid transparent;
   border-radius: 8px;
-  background: var(--green);
+  background: var(--primary);
   color: white;
   padding: 0.62rem 1rem;
   font-weight: 700;
@@ -64,7 +66,7 @@ button,
 }
 button:hover,
 .button:hover {
-  background: #0b614c;
+  background: var(--primary-hover);
 }
 button:disabled {
   cursor: not-allowed;
@@ -73,11 +75,11 @@ button:disabled {
 button.secondary,
 .button.secondary {
   background: var(--pale);
-  color: #09523e;
+  color: var(--primary);
 }
 button.secondary:hover,
 .button.secondary:hover {
-  background: #c6e6d8;
+  background: #d2e2f9;
 }
 button.ghost {
   background: transparent;
@@ -85,13 +87,13 @@ button.ghost {
   border-color: var(--line);
 }
 button.ghost:hover {
-  background: #e8f3ef;
+  background: #edf3fb;
 }
 button.danger {
   color: #9e2929;
 }
 .quiet {
-  color: #086550;
+  color: var(--primary);
   text-decoration: underline;
   text-underline-offset: 3px;
   font-weight: 650;
@@ -122,8 +124,8 @@ button.danger {
   place-items: center;
   width: 36px;
   height: 36px;
-  color: #e4fff5;
-  background: #167a64;
+  color: #f3f7ff;
+  background: var(--primary);
   border-radius: 0.55rem;
   font-weight: 750;
   font-size: 1.45rem;
@@ -147,14 +149,14 @@ button.danger {
 .eyebrow {
   font-size: 0.95rem;
   font-weight: 750;
-  color: #0b765e;
+  color: var(--primary);
   margin-bottom: 0.6rem;
 }
 .signin .eyebrow {
-  color: #90e3bd;
+  color: var(--primary-soft);
 }
 .intro h1 em {
-  color: #94e6c1;
+  color: var(--primary-soft);
   font-style: normal;
 }
 .intro > p:last-child {
@@ -275,7 +277,7 @@ button.danger {
 .notice {
   min-height: 1.6rem;
   margin: 0.35rem 0;
-  color: var(--green);
+  color: var(--primary);
   font-weight: 650;
 }
 .form {
@@ -305,7 +307,7 @@ select {
   color: var(--navy);
 }
 input[type="checkbox"] {
-  accent-color: #117861;
+  accent-color: var(--primary);
   width: 1.12rem;
   height: 1.12rem;
   flex: none;
