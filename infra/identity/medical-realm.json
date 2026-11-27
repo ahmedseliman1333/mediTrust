@@ -7,23 +7,50 @@
   "internationalizationEnabled": true,
   "supportedLocales": ["ar", "en"],
   "defaultLocale": "ar",
-  "registrationAllowed": false,
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": true,
+  "verifyEmail": true,
+  "resetPasswordAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "passwordPolicy": "length(15) and maxLength(128)",
+  "smtpServer": {
+    "host": "mailpit",
+    "port": "1025",
+    "from": "accounts@example.test",
+    "fromDisplayName": "ملفي",
+    "auth": "false",
+    "ssl": "false",
+    "starttls": "false"
+  },
   "bruteForceProtected": true,
+  "accessCodeLifespanUserAction": 900,
+  "actionTokenGeneratedByUserLifespan": 900,
   "accessTokenLifespan": 300,
   "ssoSessionIdleTimeout": 900,
   "ssoSessionMaxLifespan": 1800,
   "attributes": { "acr.loa.map": "{\"medical-mfa\":2}" },
   "browserFlow": "Medical browser",
+  "resetCredentialsFlow": "Medical reset password",
   "authenticatorConfig": [
     { "alias": "Medical password level", "config": { "loa-condition-level": "1", "loa-max-age": "900" } },
-    { "alias": "Medical OTP level", "config": { "loa-condition-level": "2", "loa-max-age": "0" } }
+    { "alias": "Medical OTP level", "config": { "loa-condition-level": "2", "loa-max-age": "0" } },
+    { "alias": "Medical password reset requires sign-in", "config": { "force-login": "true" } }
   ],
   "authenticationFlows": [
+    {
+      "alias": "Medical reset password", "providerId": "basic-flow", "topLevel": true, "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "reset-credentials-choose-user", "requirement": "REQUIRED", "priority": 10, "authenticatorFlow": false },
+        { "authenticator": "reset-credential-email", "authenticatorConfig": "Medical password reset requires sign-in", "requirement": "REQUIRED", "priority": 20, "authenticatorFlow": false },
+        { "authenticator": "reset-password", "requirement": "REQUIRED", "priority": 30, "authenticatorFlow": false }
+      ]
+    },
     {
       "alias": "Medical browser", "providerId": "basic-flow", "topLevel": true, "builtIn": false,
       "authenticationExecutions": [
         { "authenticator": "auth-cookie", "requirement": "ALTERNATIVE", "priority": 10, "authenticatorFlow": false },
-        { "flowAlias": "Medical authentication", "requirement": "ALTERNATIVE", "priority": 20, "authenticatorFlow": true }
+        { "authenticator": "identity-provider-redirector", "requirement": "ALTERNATIVE", "priority": 20, "authenticatorFlow": false },
+        { "flowAlias": "Medical authentication", "requirement": "ALTERNATIVE", "priority": 30, "authenticatorFlow": true }
       ]
     },
     {

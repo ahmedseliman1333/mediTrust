@@ -24,6 +24,15 @@ const mfaAcr = String.fromEnvironment(
   defaultValue: 'medical-mfa',
 );
 const redirect = 'com.medicalportal.mobile:/oauth2redirect';
+const localAccounts =
+    kDebugMode && bool.fromEnvironment('PORTAL_LOCAL_ACCOUNTS');
+
+bool isTrustedPortalUrl(Uri uri) =>
+    uri.host.isNotEmpty &&
+    uri.userInfo.isEmpty &&
+    (uri.scheme == 'https' ||
+        (localAccounts && uri.scheme == 'http' && uri.host == '127.0.0.1'));
+
 const kinds = {
   'CONDITION': 'حالة مرضية',
   'ALLERGY': 'حساسية',
@@ -74,6 +83,8 @@ class RequestError implements Exception {
   final String message;
 }
 
+enum SignInMethod { password, registration, google }
+
 class PortalApi {
   static const storage = FlutterSecureStorage();
   static const auth = FlutterAppAuth();
@@ -81,18 +92,19 @@ class PortalApi {
 
   Uri uri(String path) {
     final origin = Uri.tryParse(apiOrigin);
-    if (origin == null ||
-        origin.scheme != 'https' ||
-        origin.host.isEmpty ||
-        origin.userInfo.isNotEmpty) {
+    if (origin == null || !isTrustedPortalUrl(origin)) {
       throw const RequestError(0, 'اضبط عنوان API آمن يبدأ بـ HTTPS.');
     }
     return origin.resolve('/v1$path');
   }
 
-  Future<void> login({bool fresh = false}) async {
+  Future<void> login({
+    bool fresh = false,
+    SignInMethod method = SignInMethod.password,
+  }) async {
     uri('/health');
-    if (!oidcIssuer.startsWith('https://') || clientId.isEmpty) {
+    final issuer = Uri.tryParse(oidcIssuer);
+    if (issuer == null || !isTrustedPortalUrl(issuer) || clientId.isEmpty) {
       throw const RequestError(0, 'اضبط مزوّد الهوية ومعرّف تطبيق الموبايل.');
     }
     final response = await auth.authorizeAndExchangeCode(
@@ -100,11 +112,15 @@ class PortalApi {
         clientId,
         redirect,
         issuer: oidcIssuer,
+        allowInsecureConnections: localAccounts && issuer.scheme == 'http',
         scopes: const ['openid', 'email', 'profile'],
-        promptValues: const ['login'],
-        additionalParameters: fresh
-            ? {'acr_values': mfaAcr, 'max_age': '0'}
-            : null,
+        promptValues: [
+          if (method == SignInMethod.registration) 'create' else 'login',
+        ],
+        additionalParameters: {
+          if (fresh) ...{'acr_values': mfaAcr, 'max_age': '0'},
+          if (method == SignInMethod.google) 'kc_idp_hint': 'google',
+        },
       ),
     );
     final access = response.accessToken;
@@ -130,7 +146,9 @@ class PortalApi {
   }) async {
     final request = http.Request(body == null ? 'GET' : 'POST', uri(path))
       ..followRedirects = false;
-    request.headers['Authorization'] = 'Bearer ${token ?? ''}';
+    if (token case final access?) {
+      request.headers['Authorization'] = 'Bearer $access';
+    }
     if (body != null) {
       request.headers['Content-Type'] = type;
       request.bodyBytes = body is Uint8List
@@ -190,6 +208,7 @@ class _HomeState extends State<Home> {
   String uploadKind = 'PRESCRIPTION';
   String? error, next;
   bool busy = false;
+  bool googleAvailable = false;
   int tab = 0;
 
   @override
@@ -199,6 +218,18 @@ class _HomeState extends State<Home> {
       await api.restore();
       if (api.token != null) await refresh();
     });
+    loadSignInOptions();
+  }
+
+  Future<void> loadSignInOptions() async {
+    try {
+      final options = await api.json('/auth/options');
+      if (mounted && options is Map && options['google'] == true) {
+        setState(() => googleAvailable = true);
+      }
+    } catch (_) {
+      // Sign-in options are optional when the server is unreachable.
+    }
   }
 
   Future<void> refresh() async {
@@ -382,30 +413,28 @@ class _HomeState extends State<Home> {
     );
   }
 
+  Future<void> signIn(SignInMethod method) => run(() async {
+    await api.login(method: method);
+    await refresh();
+  });
+
+  Future<void> openPortal(String path) => run(() async {
+    final url = api.uri('/health').resolve(path);
+    if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+      throw const RequestError(0, 'تعذّر فتح البوابة في المتصفح.');
+    }
+  });
+
   List<Widget> body() {
     if (account == null) {
       return [
         SignInView(
-          onIndividual: busy
-              ? null
-              : () => run(() async {
-                  await api.login();
-                  await refresh();
-                }),
-          onCompany: busy
-              ? null
-              : () => run(() async {
-                  final url = api.uri('/health').resolve('/login?mode=company');
-                  if (!await launchUrl(
-                    url,
-                    mode: LaunchMode.externalApplication,
-                  )) {
-                    throw const RequestError(
-                      0,
-                      'تعذّر فتح بوابة الشركات في المتصفح.',
-                    );
-                  }
-                }),
+          onIndividual: busy ? null : () => signIn(SignInMethod.password),
+          onRegister: busy ? null : () => signIn(SignInMethod.registration),
+          onRecover: busy ? null : () => openPortal('/v1/auth/recover'),
+          showGoogle: googleAvailable,
+          onGoogle: busy ? null : () => signIn(SignInMethod.google),
+          onCompany: busy ? null : () => openPortal('/login?mode=company'),
         ),
       ];
     }
@@ -700,7 +729,7 @@ class _HomeState extends State<Home> {
     appBar: account == null
         ? null
         : AppBar(
-            title: const Text('ملفي'),
+            title: Text(account?['name'] as String? ?? 'ملفي'),
             actions: [
               if (account != null)
                 IconButton(
@@ -784,10 +813,18 @@ class SignInView extends StatelessWidget {
   const SignInView({
     super.key,
     required this.onIndividual,
+    required this.onRegister,
+    required this.onRecover,
+    required this.showGoogle,
+    required this.onGoogle,
     required this.onCompany,
   });
 
   final VoidCallback? onIndividual;
+  final VoidCallback? onRegister;
+  final VoidCallback? onRecover;
+  final bool showGoogle;
+  final VoidCallback? onGoogle;
   final VoidCallback? onCompany;
 
   @override
@@ -840,6 +877,24 @@ class SignInView extends StatelessWidget {
               onPressed: onIndividual,
               icon: const Icon(Icons.person_outline),
               label: const Text('دخول الأفراد'),
+            ),
+            if (showGoogle)
+              OutlinedButton(
+                onPressed: onGoogle,
+                child: const Text('الدخول باستخدام Google'),
+              ),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                TextButton(
+                  onPressed: onRegister,
+                  child: const Text('إنشاء حساب'),
+                ),
+                TextButton(
+                  onPressed: onRecover,
+                  child: const Text('نسيت كلمة المرور؟'),
+                ),
+              ],
             ),
             const SizedBox(height: 20),
             const Text('إدارة العضويات والدعوات من بوابة الشركات.'),

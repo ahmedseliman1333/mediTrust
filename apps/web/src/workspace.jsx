@@ -131,10 +131,10 @@ export function WorkspaceShell({
         </nav>
         <div className="portal-sidebar-foot">
           <span className="portal-avatar" aria-hidden="true">
-            {user.email?.[0]?.toUpperCase() ?? "م"}
+            {(user.name || user.email)?.[0]?.toUpperCase() ?? "م"}
           </span>
           <span>
-            <strong>حسابي</strong>
+            <strong dir="auto">{user.name || "حسابي"}</strong>
             <small dir="ltr">{user.email}</small>
           </span>
           <button

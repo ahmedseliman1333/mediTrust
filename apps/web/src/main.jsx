@@ -330,7 +330,7 @@ function SignIn({ error }) {
 }
 
 const accessModes = {
-  individual: { title: "حساب فرد", icon: "◎", detail: "سجلك الصحي، المستندات وبطاقة الطوارئ", action: "دخول الأفراد" },
+  individual: { title: "حساب فرد", icon: "◎", detail: "سجلك الصحي، المستندات وبطاقة الطوارئ", action: "الدخول بالإيميل وكلمة المرور" },
   company: { title: "حساب شركة", icon: "▦", detail: "مساحة الشركة، العضويات والدعوات", action: "دخول الشركات" },
   operations: { title: "إدارة المنصة", icon: "◇", detail: "مراجعة طلبات تفعيل الشركات", action: "دخول إدارة المنصة" },
 };
@@ -339,8 +339,12 @@ function AccessPage() {
   const query = new URLSearchParams(location.search);
   const requested = query.get("mode");
   const [mode, setMode] = useState(Object.hasOwn(accessModes, requested) ? requested : "individual");
+  const [google, setGoogle] = useState(false);
   const message = query.get("error");
   const current = accessModes[mode];
+  useEffect(() => {
+    api("/auth/options").then((options) => setGoogle(options.google === true)).catch(() => {});
+  }, []);
   return (
     <main className="access-layout">
       <section className="access-aside">
@@ -364,7 +368,16 @@ function AccessPage() {
         {message === "unavailable" && <p className="error" role="alert">خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.</p>}
         {message === "callback" && <p className="error" role="alert">تسجيل الدخول ما اكتملش. جرّب تبدأ الجلسة من جديد.</p>}
         <a className="button access-submit" href={`/v1/auth/login?mode=${mode}`}>{current.action}</a>
-        <p className="access-hint">{mode === "individual" ? "هتكمّل التحقق من هويتك في شاشة تسجيل الدخول." : "جهّز رمز التحقق بخطوتين للدخول."}</p>
+        {google && mode === "individual" && (
+          <a className="button secondary access-submit access-google" href="/v1/auth/google">الدخول باستخدام Google</a>
+        )}
+        {mode !== "operations" && (
+          <div className="access-links">
+            <a className="quiet" href="/v1/auth/register">إنشاء حساب</a>
+            <a className="quiet" href="/v1/auth/recover">نسيت كلمة المرور؟</a>
+          </div>
+        )}
+        {mode !== "individual" && <p className="access-hint">جهّز رمز التحقق بخطوتين للدخول.</p>}
       </section>
     </main>
   );

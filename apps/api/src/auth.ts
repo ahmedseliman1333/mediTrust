@@ -10,6 +10,7 @@ import { webAccessToken, type WebRequest } from './web-auth.js';
 export interface Identity {
   subject: string;
   email: string;
+  name: string | null;
   mfa: boolean;
   authTime: number | undefined;
 }
@@ -56,6 +57,7 @@ export class OidcGuard implements CanActivate {
       request.identity = {
         subject: payload.sub,
         email,
+        name: typeof payload.name === 'string' ? payload.name.trim().slice(0, 160) || null : null,
         mfa: payload.acr === this.mfaAcr,
         authTime: typeof payload.auth_time === 'number' ? payload.auth_time : undefined,
       };

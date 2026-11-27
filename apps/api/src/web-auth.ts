@@ -10,6 +10,9 @@ export type WebRequest = {
 type WebResponse = { setHeader(name: string, value: string | string[]): void; redirect(url: string): void };
 const session = 'medical_session';
 const transaction = 'medical_login';
+const loginLifetime = 300;
+const registrationLifetime = 900;
+type AuthIntent = 'login' | 'register' | 'google' | 'recover';
 
 function key() {
   const value = process.env.WEB_SESSION_KEY;
@@ -77,28 +80,62 @@ function acceptsSignInPage(request: WebRequest) {
 
 @Controller('auth')
 export class BrowserAuth {
+  @Get('options')
+  options() {
+    return { google: process.env.WEB_OIDC_GOOGLE_ENABLED === 'true' };
+  }
+
   @Get('login')
-  async login(@Req() request: WebRequest, @Res() response: WebResponse) {
-    const workspace = request.query.mode === 'company' ? 'company' : request.query.mode === 'operations' ? 'operations' : 'individual';
+  login(@Req() request: WebRequest, @Res() response: WebResponse) {
+    return this.begin(request, response, 'login');
+  }
+
+  @Get('register')
+  register(@Req() request: WebRequest, @Res() response: WebResponse) {
+    return this.begin(request, response, 'register');
+  }
+
+  @Get('recover')
+  recover(@Req() request: WebRequest, @Res() response: WebResponse) {
+    return this.begin(request, response, 'recover');
+  }
+
+  @Get('google')
+  google(@Req() request: WebRequest, @Res() response: WebResponse) {
+    return this.begin(request, response, 'google');
+  }
+
+  private async begin(request: WebRequest, response: WebResponse, intent: AuthIntent) {
+    const mode = request.query.mode;
+    const workspace = intent === 'login' && (mode === 'company' || mode === 'operations') ? mode : 'individual';
     const verifier = randomBytes(32).toString('base64url');
     const state = randomBytes(32).toString('base64url');
     let url: URL;
     try {
+      if (intent === 'google' && !this.options().google) throw new Error('Google sign-in is disabled');
       url = new URL((await metadata()).authorization);
+      if (intent === 'recover') {
+        if (!url.pathname.endsWith('/protocol/openid-connect/auth')) throw new Error('Unsupported recovery endpoint');
+        url.pathname = url.pathname.replace(/\/auth$/, '/forgot-credentials');
+      }
     } catch {
       if (acceptsSignInPage(request)) return response.redirect(`/login?mode=${workspace}&error=unavailable`);
       throw new ServiceUnavailableException('Identity provider unavailable');
     }
     for (const [name, value] of Object.entries({ response_type: 'code', client_id: required('WEB_OIDC_CLIENT_ID'),
-      redirect_uri: `${webOrigin()}/v1/auth/callback`, scope: 'openid email profile', prompt: 'login', state,
+      redirect_uri: `${webOrigin()}/v1/auth/callback`, scope: 'openid email profile', prompt: intent === 'register' ? 'create' : 'login', state,
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     })) url.searchParams.set(name, value);
-    if (workspace !== 'individual' || request.query.stepup === '1') {
+    if (intent === 'google') url.searchParams.set('kc_idp_hint', 'google');
+    const stepUp = intent === 'login' && request.query.stepup === '1';
+    if (workspace !== 'individual' || stepUp) {
       url.searchParams.set('acr_values', required('OIDC_MFA_ACR'));
       url.searchParams.set('max_age', '0');
     }
-    const timeline = workspace === 'individual' && request.query.page === 'timeline' && request.query.stepup === '1';
-    response.setHeader('Set-Cookie', cookieHeader(transaction, seal(JSON.stringify({ state, verifier, workspace, timeline, at: Date.now() }), transaction), 300));
+    const timeline = workspace === 'individual' && stepUp && request.query.page === 'timeline';
+    const lifetime = intent === 'register' || intent === 'recover' ? registrationLifetime : loginLifetime;
+    const expiresAt = Date.now() + lifetime * 1000;
+    response.setHeader('Set-Cookie', cookieHeader(transaction, seal(JSON.stringify({ state, verifier, workspace, timeline, expiresAt }), transaction), lifetime));
     response.redirect(url.href);
   }
 
@@ -106,9 +143,9 @@ export class BrowserAuth {
   async callback(@Req() request: WebRequest, @Res() response: WebResponse) {
     response.setHeader('Set-Cookie', cookieHeader(transaction, '', 0));
     try {
-      const { state, verifier, workspace, timeline, at } = JSON.parse(open(cookie(request, transaction) ?? '', transaction));
+      const { state, verifier, workspace, timeline, expiresAt } = JSON.parse(open(cookie(request, transaction) ?? '', transaction));
       const { code, state: returnedState, iss } = request.query;
-      if (Date.now() - at > 300_000 || state !== returnedState || typeof code !== 'string' ||
+      if (typeof expiresAt !== 'number' || Date.now() >= expiresAt || state !== returnedState || typeof code !== 'string' ||
           (iss !== undefined && iss !== required('OIDC_ISSUER')) || !['individual', 'company', 'operations'].includes(workspace)) throw new Error();
       const body = new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier,
         client_id: required('WEB_OIDC_CLIENT_ID'), redirect_uri: `${webOrigin()}/v1/auth/callback` });

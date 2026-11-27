@@ -31,21 +31,29 @@ docker compose -f compose.yaml -f compose.local.yaml up -d --build --wait
 
 ## الحسابات ومزوّد الهوية
 
-افتح `/login` لاختيار حساب فرد أو شركة. على Flutter يفتح زر الأفراد تسجيل الدخول داخل التطبيق، وزر الشركات يفتح نفس بوابة الويب في المتصفح.
+افتح `/login` للدخول بالإيميل وكلمة المرور أو إنشاء حساب بالاسم والإيميل وتعيين كلمة المرور. بعد تأكيد الإيميل، تنشئ البوابة ملف الفرد عند أول دخول وتعرض اسمه في مساحة الحساب. رابط «نسيت كلمة المرور؟» يرسل رسالة لتعيين كلمة مرور جديدة. بعد التغيير، يرجع المستخدم إلى شاشة الدخول. على Flutter يفتح زر الأفراد شاشة الهوية نفسها، وزر الشركات يفتح بوابة الويب في المتصفح.
 
 لتجربة الدخول على الكمبيوتر، أضف ملف Compose الخاص بـKeycloak. ولّد مفاتيح `WEB_SESSION_KEY` و`EMERGENCY_KEY` وكلمة مرور `LOCAL_IDENTITY_ADMIN_PASSWORD` في ملف `.env.login-local` محلي. صيغة كل سطر هي `NAME=value`.
 
 ```powershell
-docker compose --env-file .env.login-local -f compose.yaml -f compose.local.yaml -f compose.identity.yaml -p meditrust-login up -d --build --wait --wait-timeout 480
+docker compose --env-file .env.login-local -f compose.yaml -f compose.local.yaml -f compose.identity.yaml -p meditrust-accounts up -d --build --wait --wait-timeout 480
 ```
 
-افتح إدارة Keycloak على `http://127.0.0.1:8180/admin` بحساب `local-admin` وكلمة المرور التي أنشأتها. في realm باسم `medical` أنشئ مستخدمين تجريبيين ببريد مؤكّد وكلمات مرور لهم، ثم جرّب `http://127.0.0.1:3000/login`. دخول الشركات يطلب إعداد أو إدخال رمز التحقق من تطبيق المصادقة. إعداد Compose ده للتجربة المحلية على الكمبيوتر. دخول الموبايل الفعلي يحتاج عنوانَي HTTPS للبوابة ومزوّد الهوية يمكن للتليفون الوصول لهما. [دليل Flutter](apps/mobile/README.md)
+ابدأ من `http://127.0.0.1:3000/login` واستخدم عنوانًا تجريبيًا مثل `patient@example.test`. تفتح رسائل التأكيد والاسترجاع في Mailpit على `http://127.0.0.1:8025`. كلمة المرور تقبل من 15 إلى 128 حرفًا. دخول الشركات يطلب إعداد أو إدخال رمز تطبيق المصادقة. تظل طريقة التحقق بخطوتين مرتبطة بالحساب بعد تغيير كلمة المرور.
+
+إدارة Keycloak المحلية على `http://127.0.0.1:8180/admin` بحساب `local-admin`. يستورد Keycloak إعداد `medical` عند إنشاء realm جديد. لو عندك realm شغّال، خُد نسخة احتياطية واضبط إعدادات الدخول والبريد وربط مسارات المصادقة في الـrealm الموجود. دخول الموبايل الفعلي يحتاج عنوانَي HTTPS للبوابة ومزوّد الهوية يمكن للتليفون الوصول لهما. [دليل Flutter](apps/mobile/README.md)
 
 - اضبط `OIDC_ISSUER` و`OIDC_JWKS_URL`، واستخدم `OIDC_AUDIENCE` كجمهور مستقل خاص بتوكنات الوصول للـAPI. التوكنات JWT قصيرة الأجل وموقعة بـRS256، وفيها `sub` و`email` و`email_verified=true` و`iat` و`exp`.
 - سجّل عميل ويب باسم `WEB_OIDC_CLIENT_ID` مع Authorization Code وPKCE وRedirect URI مضبوط على `<WEB_ORIGIN>/v1/auth/callback`. يمكن إضافة `WEB_OIDC_CLIENT_SECRET` لو عميل المزوّد سري. اربط `OIDC_MFA_ACR` بقيمة `acr` التي يضمن المزوّد أنها صادرة بعد MFA فعلي. عمليات التفعيل ومشاركة الطوارئ تتحقق أيضًا من `auth_time` في آخر خمس دقائق.
 - الويب يستخدم جلسة قصيرة في Cookie مشفّر و`HttpOnly`، ويضيف `Secure` عند HTTPS. الـAPI يراجع حالة الحساب والصلاحيات في كل طلب. سجّل الدخول مرة أخرى عند انتهاء الجلسة. في التطوير باستخدام Vite على 5173 عدّل `WEB_ORIGIN` وقيمة callback لنفس النطاق.
 - بعد تسجيل حساب مشغّل المنصة وتأكيد هويته، يضبطه حساب إدارة قاعدة البيانات. استخدم استعلامًا مجهزًا بمعاملات مربوطة مثل `UPDATE "User" SET "platformRole" = 'OPERATOR' WHERE subject = $1 AND email = $2`. صلاحية تشغيل التطبيق تمنع تعديل هذا الحقل.
 - مدير الشركة يرسل طلب تفعيل من مساحة الشركات. مشغّل المنصة يفعّل الشركة ويرسل أول دعوة إدارية. المدير والأفراد يقبلوا كود البريد مرة واحدة. استبدال الدعوة يلغي السابقة. ملف الفرد يظل متاحًا له بعد انتهاء العضوية.
+
+### الدخول باستخدام Google
+
+1. في Google Auth Platform أنشئ OAuth client من نوع **Web application**. انسخ عنوان التحويل الذي يعرضه مزوّد Google في Keycloak إلى **Authorized redirect URIs**. في التطوير المحلي هو `http://127.0.0.1:8180/realms/medical/broker/google/endpoint`. للإنتاج استخدم عنوان HTTPS لمزوّد الهوية على نطاق عام تملكه. [قواعد عناوين التحويل في Google](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation)
+2. في إدارة realm `medical` أضف مزوّد **Google** بالاسم المستعار `google`. أدخل Client ID وClient Secret في إعداد المزوّد. فعّل **Hide on Login Page** واضبط **Trust Email** و**Store Tokens** على Off. اترك **First Broker Login** يطلب إثبات ملكية الحساب عند ربط إيميل مسجل. مسار **Medical browser** يحتوي على **Identity Provider Redirector**. [إعداد Google في Keycloak](https://www.keycloak.org/docs/26.8.2/server_admin/#google)
+3. عيّن `WEB_OIDC_GOOGLE_ENABLED=true` في بيئة الـAPI وأعِد تشغيله. يظهر زر Google مع حساب الفرد. بعد تفعيل الربط، اختبر حساب Google جديد وحسابًا ببريد مسجل، واختبر استمرار طلب التحقق بخطوتين عند دخول الشركات.
 
 ## الاستخراج ومراجعة المسودة
 

@@ -68,7 +68,7 @@ test('membership and medical API on PostgreSQL, with signed identities and local
   const jwksPort = await listen(httpServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/realm/.well-known/openid-configuration') {
-      res.end(JSON.stringify({ issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token` }));
+      res.end(JSON.stringify({ issuer, authorization_endpoint: `${issuer}/protocol/openid-connect/auth`, token_endpoint: `${issuer}/token` }));
       return;
     }
     if (req.url === '/realm/token') {
@@ -96,6 +96,7 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     OIDC_AUDIENCE: 'medical-api', OIDC_JWKS_URL: `${issuer}/jwks`, OIDC_MFA_ACR: 'mfa',
     SMTP_URL: `smtp://127.0.0.1:${smtpPort}`, SMTP_FROM: 'portal@example.test',
     WEB_SESSION_KEY: '29'.repeat(32), WEB_OIDC_CLIENT_ID: 'test-web', EMERGENCY_KEY: '17'.repeat(32), PRIVATE_UPLOAD_DIR: imageDir,
+    WEB_OIDC_GOOGLE_ENABLED: 'false',
   });
   const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: ownerUrl }) });
   const runtime = new PrismaClient({ adapter: new PrismaPg({ connectionString: runtimeUrl }) });
@@ -113,7 +114,7 @@ test('membership and medical API on PostgreSQL, with signed identities and local
   }
 
   async function token(user, { mfa = false, verified = true, audience = 'medical-api', age = 0 } = {}) {
-    return new SignJWT({ email: user.email, email_verified: verified, acr: mfa ? 'mfa' : 'password',
+    return new SignJWT({ email: user.email, email_verified: verified, name: user.name, acr: mfa ? 'mfa' : 'password',
       auth_time: Math.floor(Date.now() / 1000) - age })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' }).setSubject(user.subject)
       .setIssuer(issuer).setAudience(audience).setIssuedAt().setExpirationTime('5 minutes').sign(privateKey);
@@ -191,6 +192,42 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     });
     assert.equal((await write('http://another.example')).status, 403);
     assert.equal((await write(origin)).status, 201);
+  });
+
+  await context.test('registration and recovery use OIDC transactions and Google is optional', async () => {
+    const browserStart = (path) => fetch(`${base}/auth/${path}`, { redirect: 'manual' });
+    const registration = await browserStart('register?mode=operations');
+    const authorization = new URL(registration.headers.get('location'));
+    assert.equal(authorization.searchParams.get('prompt'), 'create');
+    assert.equal(authorization.searchParams.get('acr_values'), null);
+    assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
+    challenge = authorization.searchParams.get('code_challenge');
+    const registrant = { ...identity('registrant'), name: 'ندى حسن' };
+    browserAccessToken = await token(registrant);
+    const callback = await fetch(`${base}/auth/callback?code=browser-test&state=${authorization.searchParams.get('state')}`, {
+      redirect: 'manual', headers: { Cookie: registration.headers.getSetCookie()[0].split(';', 1)[0] },
+    });
+    assert.equal(callback.headers.get('location'), '/?workspace=individual');
+    const account = await api('POST', '/individuals/register', browserAccessToken, 201);
+    assert.equal(account.name, registrant.name);
+    assert.equal((await api('GET', '/me', browserAccessToken, 200)).name, registrant.name);
+    await api('GET', '/operations/company-requests', browserAccessToken, 403);
+
+    const recovery = new URL((await browserStart('recover')).headers.get('location'));
+    assert.equal(recovery.pathname, '/realm/protocol/openid-connect/forgot-credentials');
+    assert.equal(recovery.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal((await api('GET', '/auth/options', null, 200)).google, false);
+    assert.equal((await browserStart('google')).status, 503);
+    process.env.WEB_OIDC_GOOGLE_ENABLED = 'true';
+    try {
+      assert.equal((await api('GET', '/auth/options', null, 200)).google, true);
+      const google = new URL((await browserStart('google?mode=company&stepup=1')).headers.get('location'));
+      assert.equal(google.searchParams.get('kc_idp_hint'), 'google');
+      assert.equal(google.searchParams.get('acr_values'), null);
+      assert.equal(google.searchParams.get('code_challenge_method'), 'S256');
+    } finally {
+      process.env.WEB_OIDC_GOOGLE_ENABLED = 'false';
+    }
   });
 
   let companyA;

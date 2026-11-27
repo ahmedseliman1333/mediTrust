@@ -75,7 +75,7 @@ export class PortalController {
       if (user.disabledAt) throw new ForbiddenException();
       await tx.patientProfile.createMany({ data: [{ userId: user.id }], skipDuplicates: true });
       const profile = await tx.patientProfile.findUniqueOrThrow({ where: { userId: user.id }, select: { id: true } });
-      return { id: user.id, email: user.email, patientId: profile.id };
+      return { id: user.id, email: user.email, name: identity.name, patientId: profile.id };
     });
   }
 
@@ -87,7 +87,7 @@ export class PortalController {
       where: { userId: user.id, role: 'MEMBER', endedAt: null, company: { status: 'ACTIVE' } },
       select: { id: true, companyId: true, joinedAt: true, company: { select: { name: true, portalLabel: true, supportEmail: true, accentColor: true } } },
     });
-    return { id: user.id, email: user.email, patientId: profile.id, membership };
+    return { id: user.id, email: user.email, name: identity.name, patientId: profile.id, membership };
   }
 
   @Post('company-requests')

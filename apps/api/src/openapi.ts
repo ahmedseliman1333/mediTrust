@@ -11,7 +11,7 @@ const json = (schema: object) => ({ 'application/json': { schema } });
 const pathId = (name: string) => ({ name, in: 'path', required: true, schema: uuid });
 const errors = Object.fromEntries(Object.entries({
   400: 'Invalid request', 401: 'Valid access token required', 403: 'Permission or MFA required',
-  404: 'Resource unavailable', 409: 'Conflict with the current resource state', 503: 'Invitation delivery unavailable',
+  404: 'Resource unavailable', 409: 'Conflict with the current resource state', 503: 'Required service unavailable',
 }).map(([status, description]) => [status, { description }]));
 
 function operation(summary: string, schema: object, options: {
@@ -26,7 +26,7 @@ function operation(summary: string, schema: object, options: {
   };
 }
 
-const account = { id: uuid, email, patientId: uuid };
+const account = { id: uuid, email, name: { ...string, nullable: true, maxLength: 160 }, patientId: uuid };
 const membership = { id: uuid, companyId: uuid, role: membershipRole, joinedAt: date, endedAt: nullableDate };
 const invitation = { id: uuid, role: membershipRole, expiresAt: date, consumedAt: nullableDate, revokedAt: nullableDate };
 const entry = object({ kind: { ...string, enum: ['ALLERGY', 'CONDITION', 'MEDICATION', 'LAB_RESULT'] }, title: { ...string, maxLength: 180 },
@@ -71,6 +71,10 @@ export const openApi = {
     '/auth/login': { get: { summary: 'Begin browser OIDC and PKCE sign-in', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors },
       parameters: [{ name: 'mode', in: 'query', schema: { ...string, enum: ['individual', 'company', 'operations'] } },
         { name: 'stepup', in: 'query', schema: { ...string, enum: ['1'] } }] } },
+    '/auth/options': { get: operation('List enabled alternate sign-in methods', object({ google: { type: 'boolean' } }), { public: true }) },
+    '/auth/register': { get: { summary: 'Begin individual self-registration with the identity provider', security: [], responses: { 302: { description: 'Redirect to the registration form' }, ...errors } } },
+    '/auth/recover': { get: { summary: 'Begin email-based password recovery with Keycloak', security: [], responses: { 302: { description: 'Redirect to the password recovery form' }, ...errors } } },
+    '/auth/google': { get: { summary: 'Begin individual sign-in using Google through Keycloak', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors } } },
     '/auth/callback': { get: { summary: 'Complete browser OIDC and set the session cookie', security: [], responses: { 302: { description: 'Redirect to the portal' }, ...errors } } },
     '/auth/logout': { post: operation('Clear the browser session', object({ signedOut: { type: 'boolean' } }), { created: true }) },
     '/individuals/register': { post: operation('Register a verified individual', ref('Account'), { created: true }) },
