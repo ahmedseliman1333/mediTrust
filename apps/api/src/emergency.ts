@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Db, required } from './db.js';
-import { PatientData, patientAudit } from './patient-data.js';
+import { lockEmergencyProfile, PatientData, patientAudit } from './patient-data.js';
 import { sha256 } from './storage.js';
 
 const anonymousActor = '00000000-0000-0000-0000-000000000000';
@@ -48,22 +48,27 @@ export class Emergency {
     });
   }
 
-  publish(userId: string, ids: string[], name: string | undefined, rotate: boolean) {
+  publish(userId: string, ids: string[], name: string | undefined, rotate: boolean, versions?: number[]) {
     return this.patients.scoped(userId, async (tx, patientId) => {
-      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${patientId}, 0))) AS lock`;
-      const entries = await tx.medicalEntry.findMany({ where: { patientId, id: { in: ids }, kind: { in: ['ALLERGY', 'CONDITION', 'MEDICATION'] } },
-        select: { kind: true, title: true, details: true, createdAt: true, documentId: true } });
+      await lockEmergencyProfile(tx, patientId);
+      const entries = await tx.medicalEntry.findMany({ where: { patientId, id: { in: ids }, archivedAt: null, kind: { in: ['ALLERGY', 'CONDITION', 'MEDICATION'] } },
+        select: { id: true, version: true, kind: true, title: true, details: true, createdAt: true, editedAt: true, documentId: true } });
       if (!entries.length || entries.length !== ids.length) throw new BadRequestException('Select eligible entries from your timeline');
+      if (versions && versions.length !== ids.length) throw new BadRequestException('Provide one version per selected entry');
+      const expectedVersions = new Map(ids.map((id, index) => [id, versions?.[index] ?? 0]));
+      if (entries.some((entry) => entry.version !== expectedVersions.get(entry.id))) {
+        throw new ConflictException('The selected entries changed. Review them again before publishing.');
+      }
       const summary = { name: name?.trim() || null, entries: entries.map((entry) => {
         const details = entry.details as Record<string, unknown>;
         return { kind: entry.kind, title: entry.title, dose: entry.kind === 'MEDICATION' && typeof details.dose === 'string' ? details.dose : null,
-          reviewedAt: entry.createdAt.toISOString(), source: entry.documentId ? 'DOCUMENT_REVIEW' : 'SELF_REPORTED' };
+          reviewedAt: (entry.editedAt ?? entry.createdAt).toISOString(), source: entry.documentId ? 'DOCUMENT_REVIEW' : 'SELF_REPORTED' };
       }) };
       const previous = await tx.emergencyProfile.findUnique({ where: { patientId } });
       const token = !rotate && previous?.tokenEncrypted ? decode(previous.tokenEncrypted, patientId) : randomBytes(32).toString('base64url');
       const url = publicLink(token);
       const publishedAt = new Date();
-      const data = { summary, publishedAt, tokenHash: sha256(token), tokenEncrypted: encode(token, patientId) };
+      const data = { summary, publishedAt, sourceEntryIds: ids, tokenHash: sha256(token), tokenEncrypted: encode(token, patientId) };
       await tx.emergencyProfile.upsert({ where: { patientId }, create: { patientId, ...data }, update: data });
       await patientAudit(tx, userId, patientId, rotate ? 'medical.emergency.rotated' : 'medical.emergency.published');
       return { active: true, url, summary, publishedAt };
@@ -72,7 +77,7 @@ export class Emergency {
 
   revoke(userId: string) {
     return this.patients.scoped(userId, async (tx, patientId) => {
-      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${patientId}, 0))) AS lock`;
+      await lockEmergencyProfile(tx, patientId);
       await tx.emergencyProfile.updateMany({ where: { patientId }, data: { tokenHash: null, tokenEncrypted: null } });
       await patientAudit(tx, userId, patientId, 'medical.emergency.revoked');
       return { active: false };

@@ -386,6 +386,7 @@ function AccessPage() {
 function EntryForm({
   initial = {},
   onlyKind,
+  disabled,
   onSave,
   caption = "حفظ في السجل",
 }) {
@@ -396,12 +397,12 @@ function EntryForm({
       onSubmit={(event) => {
         event.preventDefault();
         const values = new FormData(event.currentTarget);
-        const details = Object.fromEntries(
+        const details = { ...initial.details, ...Object.fromEntries(
           (keys[kind] ?? ["note"]).map((key) => [
             key,
             String(values.get(key) ?? "").trim() || null,
           ]),
-        );
+        ) };
         onSave({
           kind,
           title: values.get("title"),
@@ -448,9 +449,9 @@ function EntryForm({
       </div>
       <label>
         تاريخ المستند أو الواقعة
-        <input type="date" name="date" />
+        <input type="date" name="date" defaultValue={initial.occurredOn?.slice(0, 10) ?? ""} />
       </label>
-      <button>{caption}</button>
+      <button disabled={disabled}>{caption}</button>
     </form>
   );
 }
@@ -613,7 +614,8 @@ function EmergencySettings({ card, entries, run }) {
   const selected = eligible.filter((row) => chosen.includes(row.id));
   function publish(rotate = false) {
     run(() =>
-      api("/me/emergency", { body: { ids: chosen, name, consent, rotate } }),
+      api("/me/emergency", { body: { ids: selected.map((row) => row.id),
+        versions: selected.map((row) => row.version), name, consent, rotate } }),
     );
   }
   return (
@@ -714,6 +716,7 @@ function EmergencySettings({ card, entries, run }) {
             <CardSummary data={card.summary} />
             <div className="actions">
               <button onClick={() => window.print()}>طباعة أو حفظ PDF</button>
+              {qr && <a className="button secondary" href={qr} download="my-emergency-qr.png">تنزيل QR</a>}
               <button
                 className="secondary"
                 disabled={!consent || !chosen.length}
@@ -740,6 +743,29 @@ function EmergencySettings({ card, entries, run }) {
   );
 }
 
+function InvitationCode({ invitation, onClose }) {
+  const [status, setStatus] = useState("");
+  return (
+    <section className="panel" aria-label="كود الدعوة">
+      <h3>كود الدعوة</h3>
+      <p>الكود صالح لمرة واحدة لحد {day(invitation.expiresAt)}. شاركه مع <bdi>{invitation.email}</bdi>.</p>
+      <input aria-label="كود الدعوة" value={invitation.token} readOnly dir="ltr" onFocus={(event) => event.currentTarget.select()} />
+      <div className="actions">
+        <button type="button" className="secondary" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(invitation.token);
+            setStatus("تم نسخ الكود.");
+          } catch {
+            setStatus("حدد الكود وانسخه من الحقل.");
+          }
+        }}>نسخ الكود</button>
+        <button type="button" className="ghost" onClick={onClose}>إغلاق</button>
+      </div>
+      {status && <small role="status">{status}</small>}
+    </section>
+  );
+}
+
 function Company({
   mode,
   run,
@@ -755,6 +781,7 @@ function Company({
   const [error, setError] = useState(null);
   const [query, setQuery] = useState("");
   const [state, setState] = useState("all");
+  const [issued, setIssued] = useState(null);
   const company =
     companies.find((item) => item.companyId === selected) ?? companies[0];
   const base = company && "/companies/" + company.companyId;
@@ -775,6 +802,7 @@ function Company({
     setError(null);
     setQuery("");
     setState("all");
+    setIssued(null);
     if (base)
       load(base)
         .then((value) => {
@@ -790,6 +818,7 @@ function Company({
   useEffect(() => {
     setQuery("");
     setState("all");
+    setIssued(null);
   }, [page]);
 
   if (mode === "operations")
@@ -797,7 +826,7 @@ function Company({
       <>
         <SectionTitle
           title="طلبات الشركات"
-          detail="تفعيل الشركات وإعادة إرسال دعوة المسؤول عند الحاجة."
+          detail="فعّل الشركة وجهّز دعوة أول مسؤول."
         />
         <div className="stat-grid company-stats">
           <Stat
@@ -821,23 +850,19 @@ function Company({
                 <strong>{item.name}</strong>
                 <small>{day(item.createdAt)}</small>
               </div>
-              <button
-                disabled={saving}
-                onClick={() =>
-                  run(() =>
-                    api("/operations/companies/" + item.id + "/activate", {
-                      body: {},
-                    }),
-                  )
-                }
-              >
-                {item.status === "ACTIVE"
-                  ? "إعادة إرسال دعوة الإدارة"
-                  : "تفعيل وإرسال دعوة"}
-              </button>
+              <div className="actions">
+                <button disabled={saving} onClick={() => run(async () => {
+                  setIssued(await api(`/operations/companies/${item.id}/activate`, { body: { delivery: "manual" } }));
+                })}>{item.status === "ACTIVE" ? "تجديد كود المسؤول" : "تفعيل وإنشاء كود"}</button>
+                <button className="secondary" disabled={saving} onClick={() => run(async () => {
+                  await api(`/operations/companies/${item.id}/activate`, { body: { delivery: "email" } });
+                  setIssued(null);
+                })}>إرسال بالبريد</button>
+              </div>
             </div>
           ))}
         </section>
+        {issued?.token && <InvitationCode key={issued.id} invitation={issued} onClose={() => setIssued(null)} />}
       </>
     );
 
@@ -900,14 +925,14 @@ function Company({
     item.consumedAt
       ? "accepted"
       : item.revokedAt
-        ? "replaced"
+        ? "revoked"
         : new Date(item.expiresAt) <= new Date()
           ? "expired"
           : "pending";
   const inviteLabels = {
     pending: "قيد الانتظار",
     accepted: "مقبولة",
-    replaced: "مستبدلة",
+    revoked: "ملغاة",
     expired: "منتهية",
   };
 
@@ -1101,9 +1126,17 @@ function Company({
                         <strong dir="ltr">{item.email}</strong>
                         <small>تنتهي · {day(item.expiresAt)}</small>
                       </div>
-                      <span className="badge">
-                        {inviteLabels[inviteState(item)]}
-                      </span>
+                      <div className="actions">
+                        <span className="badge">{inviteLabels[inviteState(item)]}</span>
+                        {inviteState(item) === "pending" && <button className="ghost danger" disabled={saving} onClick={() => {
+                          if (!window.confirm("إلغاء الدعوة؟ الكود الحالي هيبطل فورًا.")) return;
+                          run(async () => {
+                            await api(`${base}/invitations/${item.id}/revoke`, { body: {} });
+                            setIssued((previous) => previous?.id === item.id ? null : previous);
+                            setData(await load(base));
+                          });
+                        }}>إلغاء الدعوة</button>}
+                      </div>
                     </div>
                   ))}
                 {!scoped.invites.some(
@@ -1119,10 +1152,12 @@ function Company({
                   onSubmit={(event) => {
                     event.preventDefault();
                     const form = event.currentTarget;
+                    const fields = new FormData(form);
                     run(async () => {
-                      await api(base + "/invitations", {
-                        body: { email: new FormData(form).get("email") },
+                      const invitation = await api(base + "/invitations", {
+                        body: { email: fields.get("email"), delivery: fields.get("delivery") },
                       });
+                      setIssued(invitation.token ? { ...invitation, scope: base } : null);
                       form.reset();
                       setData(await load(base));
                     });
@@ -1132,8 +1167,17 @@ function Company({
                     بريد العضو
                     <input name="email" type="email" required />
                   </label>
-                  <button disabled={saving}>إرسال دعوة</button>
+                  <label>
+                    طريقة التسليم
+                    <select name="delivery" defaultValue="manual">
+                      <option value="manual">كود للتسليم المباشر</option>
+                      <option value="email">إرسال بالبريد</option>
+                    </select>
+                  </label>
+                  <button disabled={saving}>إنشاء دعوة</button>
+                  <a className="quiet" href="/v1/auth/login?mode=company">إعادة التحقق بخطوتين</a>
                 </form>
+                {issued?.scope === base && <InvitationCode key={issued.id} invitation={issued} onClose={() => setIssued(null)} />}
               </section>
             </div>
           )}
@@ -1212,7 +1256,7 @@ function InviteForm({ run }) {
       }}
     >
       <label>
-        كود الدعوة من البريد
+        كود الدعوة
         <input
           name="token"
           required
@@ -1242,6 +1286,7 @@ function Portal() {
   const filterForm = useRef(null);
   const [searchFocus, setSearchFocus] = useState(false);
   const [criteria, setCriteria] = useState(null);
+  const [editingEntry, setEditingEntry] = useState(null);
   const [docFilter, setDocFilter] = useState("all");
   const [stats, setStats] = useState({});
   const [activity, setActivity] = useState([]);
@@ -1260,6 +1305,7 @@ function Portal() {
   const navigate = (target) => {
     setPage(target);
     setReview(null);
+    setEditingEntry(null);
     setNote("");
   };
   const startSearch = () => {
@@ -1491,6 +1537,7 @@ function Portal() {
                       try {
                         setFiltered(await api(filterPath(filter)));
                         setCriteria(filter);
+                        setEditingEntry(null);
                       } catch (issue) {
                         setError(issue);
                       }
@@ -1516,6 +1563,13 @@ function Portal() {
                         ))}
                       </select>
                     </label>
+                    <label>
+                      عرض البنود
+                      <select name="archived">
+                        <option value="">السجل الحالي</option>
+                        <option value="1">الأرشيف</option>
+                      </select>
+                    </label>
                     <button>بحث</button>
                   </form>
                   {filtered && (
@@ -1525,6 +1579,7 @@ function Portal() {
                         filterForm.current?.reset();
                         setFiltered(null);
                         setCriteria(null);
+                        setEditingEntry(null);
                       }}
                     >
                       مسح الفلتر
@@ -1552,7 +1607,20 @@ function Portal() {
                             .join(" · ")}
                         </small>
                       </div>
-                      <time>{day(entry.occurredOn ?? entry.createdAt)}</time>
+                      <div>
+                        <time>{day(entry.occurredOn ?? entry.createdAt)}</time>
+                        <div className="actions">
+                          {!entry.archivedAt && <button className="secondary" disabled={saving} onClick={() => setEditingEntry(entry)}>تعديل</button>}
+                          <button className="ghost" disabled={saving} onClick={() => {
+                            const archived = !entry.archivedAt;
+                            if (archived && !window.confirm("أرشفة البند؟ لو هو منشور في بطاقة الطوارئ، الرابط الحالي هيتوقف.")) return;
+                            run(async () => {
+                              await api(`/me/medical-entries/${entry.id}/archive`, { body: { version: entry.version, archived } });
+                              setEditingEntry(null);
+                            });
+                          }}>{entry.archivedAt ? "استعادة" : "أرشفة"}</button>
+                        </div>
+                      </div>
                     </div>
                   ))}
                   {timelineCursor && (
@@ -1579,12 +1647,19 @@ function Portal() {
                   )}
                 </section>
                 <section className="panel">
-                  <h2>إضافة للسجل</h2>
-                  <EntryForm
-                    onSave={(row) =>
-                      run(() => api("/me/medical-entries", { body: row }))
-                    }
-                  />
+                  <h2>{editingEntry ? "تعديل البند" : "إضافة للسجل"}</h2>
+                  {editingEntry && <>
+                    <p>تعديل بند منشور في بطاقة الطوارئ بيوقف الرابط الحالي لحد ما تنشر الملخص من جديد.</p>
+                    <button type="button" className="ghost" onClick={() => setEditingEntry(null)}>إلغاء التعديل</button>
+                  </>}
+                  <EntryForm key={editingEntry?.id ?? "new"} initial={editingEntry ?? {}} onlyKind={editingEntry?.kind}
+                    disabled={saving} caption={editingEntry ? "حفظ التعديل" : "حفظ في السجل"}
+                    onSave={(row) => run(async () => {
+                      if (editingEntry) {
+                        await api(`/me/medical-entries/${editingEntry.id}/edit`, { body: { ...row, version: editingEntry.version } });
+                        setEditingEntry(null);
+                      } else await api("/me/medical-entries", { body: row });
+                    })} />
                 </section>
               </div>
             </>
@@ -1722,8 +1797,9 @@ function Portal() {
                 <p>
                   {user.membership
                     ? `عضوية نشطة في ${user.membership.company?.portalLabel || user.membership.company?.name || "شركتك"}.`
-                    : "حسابك الشخصي متاح. لو عندك دعوة شركة، استخدم الكود اللي وصلك."}
+                    : "حسابك الشخصي متاح. لو عندك دعوة شركة، استخدم الكود اللي استلمته."}
                 </p>
+                {user.membership && <button className="secondary" onClick={() => navigate("emergency")}>بطاقتي · QR</button>}
                 {user.membership?.company?.supportEmail && (
                   <p>
                     <a

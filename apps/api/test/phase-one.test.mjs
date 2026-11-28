@@ -413,4 +413,83 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     assert.equal((await api('GET', search('حساسية', 'LAB_RESULT'), person, 200)).items.length, 0);
     assert.equal((await api('GET', search('%', 'ALLERGY'), person, 200)).items.length, 0);
   });
+
+  await context.test('medical corrections and archive changes preserve the source and revoke only affected cards', async () => {
+    const fresh = await token(member, { mfa: true });
+    const timeline = '/me/medical-entries';
+    const original = (await api('GET', timeline, person, 200)).items.find((entry) => entry.documentId);
+    const correction = { kind: original.kind, title: 'نتيجة مصححة', details: { value: '12.8', unit: 'g/dL' }, version: original.version };
+    await api('POST', `${timeline}/${original.id}/edit`, adminB, 404, correction);
+    const edited = await api('POST', `${timeline}/${original.id}/edit`, person, 201, correction);
+    assert.equal(edited.documentId, original.documentId);
+    assert.equal(edited.version, original.version + 1);
+    assert.ok(edited.editedAt);
+    await api('POST', `${timeline}/${original.id}/edit`, person, 409, correction);
+
+    const entry = await api('POST', timeline, person, 201, { kind: 'CONDITION', title: 'حالة تجريبية' });
+    const selection = { ids: [entry.id], versions: [entry.version], consent: true };
+    const card = await api('POST', '/me/emergency', fresh, 201, selection);
+    const lookup = (url, status) => api('POST', '/emergency/lookup', null, status, { token: new URL(url).hash.slice(1) });
+    await api('POST', `${timeline}/${entry.id}/archive`, outsider, 404, { version: 0, archived: true });
+    const archived = await api('POST', `${timeline}/${original.id}/archive`, person, 201, { version: edited.version, archived: true });
+    assert.ok(archived.archivedAt);
+    assert.equal((await api('GET', '/me/emergency', person, 200)).url, card.url);
+    assert.ok(!(await api('GET', timeline, person, 200)).items.some(({ id }) => id === archived.id));
+    assert.deepEqual((await api('GET', `${timeline}?archived=1`, outsider, 200)).items, []);
+    assert.equal((await api('GET', `${timeline}?archived=1`, person, 200)).items[0].id, archived.id);
+    const restored = await api('POST', `${timeline}/${original.id}/archive`, person, 201, { version: archived.version, archived: false });
+    assert.equal(restored.archivedAt, null);
+    const changed = await api('POST', `${timeline}/${entry.id}/edit`, person, 201, { kind: entry.kind, title: 'حالة مصححة', version: entry.version });
+    await lookup(card.url, 404);
+    await api('POST', '/me/emergency', fresh, 409, selection);
+    const corrected = await api('POST', '/me/emergency', fresh, 201, { ...selection, versions: [changed.version] });
+    assert.equal((await lookup(corrected.url, 201)).summary.entries[0].title, changed.title);
+    const removed = await api('POST', `${timeline}/${entry.id}/archive`, person, 201, { version: changed.version, archived: true });
+    await lookup(corrected.url, 404);
+    await api('POST', '/me/emergency', fresh, 400, { ...selection, versions: [removed.version] });
+  });
+
+  await context.test('manual invitations and separate employee QR pages work without sending email', async () => {
+    const manager = identity('manual-manager');
+    const first = identity('first-employee');
+    const second = identity('second-employee');
+    const [managerToken, firstToken, secondToken] = await Promise.all([manager, first, second].map((user) => token(user, { mfa: true })));
+    for (const bearer of [managerToken, firstToken, secondToken]) await api('POST', '/individuals/register', bearer, 201);
+    const mailBefore = messages.length;
+    const company = await api('POST', '/company-requests', managerToken, 201, { name: 'شركة الدعوات المباشرة' });
+    const adminCode = await api('POST', `/operations/companies/${company.id}/activate`, ops, 201, { delivery: 'manual' });
+    assert.match(adminCode.token, /^[\w-]{43}$/);
+    await api('POST', '/invitations/accept', managerToken, 201, { token: adminCode.token });
+    const path = `/companies/${company.id}/invitations`;
+    const request = { email: first.email, delivery: 'manual' };
+    await api('POST', path, adminB, 404, request);
+    await api('POST', path, await token(manager, { mfa: true, age: 400 }), 403, request);
+    const revoked = await api('POST', path, managerToken, 201, request);
+    const list = await api('GET', path, managerToken, 200);
+    assert.ok(list.every((item) => !Object.hasOwn(item, 'token') && !Object.hasOwn(item, 'tokenHash')));
+    await api('POST', `${path}/${revoked.id}/revoke`, adminB, 404);
+    assert.ok((await api('POST', `${path}/${revoked.id}/revoke`, managerToken, 201)).revokedAt);
+    await api('POST', '/invitations/accept', firstToken, 404, { token: revoked.token });
+
+    for (const [user, bearer, title] of [[first, firstToken, 'موظف ألف'], [second, secondToken, 'موظف باء']]) {
+      const invitation = await api('POST', path, managerToken, 201, { email: user.email, delivery: 'manual' });
+      await api('POST', '/invitations/accept', managerToken, 404, { token: invitation.token });
+      await api('POST', '/invitations/accept', bearer, 201, { token: invitation.token });
+      await api('POST', '/invitations/accept', bearer, 404, { token: invitation.token });
+      const entry = await api('POST', '/me/medical-entries', bearer, 201, { kind: 'ALLERGY', title });
+      const card = await api('POST', '/me/emergency', bearer, 201, { ids: [entry.id], versions: [entry.version], consent: true });
+      assert.equal(new URL(card.url).pathname, '/e');
+      const publicCard = await api('POST', '/emergency/lookup', null, 201, { token: new URL(card.url).hash.slice(1) });
+      assert.deepEqual(publicCard.summary.entries.map((row) => row.title), [title]);
+      assert.equal((await api('GET', '/me', bearer, 200)).membership.companyId, company.id);
+    }
+    const firstCard = await api('GET', '/me/emergency', firstToken, 200);
+    const secondCard = await api('GET', '/me/emergency', secondToken, 200);
+    assert.notEqual(firstCard.url, secondCard.url);
+    assert.deepEqual(await api('GET', '/me/emergency', managerToken, 200), { active: false });
+    await api('POST', '/me/emergency/revoke', firstToken, 201, {});
+    await api('POST', '/emergency/lookup', null, 404, { token: new URL(firstCard.url).hash.slice(1) });
+    await api('POST', '/emergency/lookup', null, 201, { token: new URL(secondCard.url).hash.slice(1) });
+    assert.equal(messages.length, mailBefore);
+  });
 });

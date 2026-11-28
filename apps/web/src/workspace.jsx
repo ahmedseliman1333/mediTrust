@@ -12,6 +12,9 @@ const fullDate = new Intl.DateTimeFormat("ar-EG", {
 });
 const actionNames = {
   "medical.entry.created": "إضافة بند للسجل الطبي",
+  "medical.entry.edited": "تعديل بند في السجل الطبي",
+  "medical.entry.archived": "أرشفة بند من السجل الطبي",
+  "medical.entry.restored": "استعادة بند من الأرشيف",
   "medical.timeline.exported": "تنزيل نسخة من السجل الطبي",
   "medical.document.created": "رفع مستند جديد",
   "medical.document.approved": "اعتماد نتيجة المراجعة",
@@ -25,7 +28,8 @@ const actionNames = {
   "medical.task.reopened": "إعادة فتح متابعة",
   "company.activated": "تفعيل الشركة",
   "company.settings.updated": "تحديث إعدادات بوابة الشركة",
-  "invitation.created": "إرسال دعوة",
+  "invitation.created": "إنشاء دعوة",
+  "invitation.revoked": "إلغاء دعوة",
   "invitation.accepted": "قبول دعوة",
   "membership.ended": "إنهاء عضوية",
 };

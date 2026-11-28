@@ -53,4 +53,26 @@ void main() {
     await tester.pump();
     expect(tester.widget<FilledButton>(action).onPressed, isNotNull);
   });
+
+  testWidgets('editing opens the current entry and its date', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: EditEntries(
+            kind: 'CONDITION',
+            editing: true,
+            extracted: [
+              {
+                'title': 'حالة تجريبية',
+                'occurredOn': '2026-11-25T00:00:00.000Z',
+              },
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('تعديل البند'), findsOneWidget);
+    expect(find.text('حالة تجريبية'), findsOneWidget);
+    expect(find.text('2026-11-25'), findsOneWidget);
+  });
 }

@@ -204,12 +204,14 @@ class _HomeState extends State<Home> {
   final picker = ImagePicker();
   final qrKey = GlobalKey();
   List<dynamic> entries = [], documents = [];
+  List<dynamic> archivedEntries = [];
   List<dynamic> openTasks = [], completedTasks = [];
   Map<String, dynamic>? account, card;
   bool showCompleted = false;
+  bool showArchived = false;
   Uint8List? pendingImage;
   String uploadKind = 'PRESCRIPTION';
-  String? error, next;
+  String? error, next, archivedNext;
   bool busy = false;
   bool googleAvailable = false;
   int tab = 0;
@@ -242,6 +244,7 @@ class _HomeState extends State<Home> {
       api.json('/me/documents'),
       api.json('/me/emergency'),
       api.json('/me/tasks'),
+      if (showArchived) api.json('/me/medical-entries?archived=1'),
     ]);
     if (!mounted) return;
     setState(() {
@@ -252,6 +255,10 @@ class _HomeState extends State<Home> {
       card = result[2] as Map<String, dynamic>;
       openTasks = result[3]['open'] as List;
       completedTasks = result[3]['completed'] as List;
+      if (result.length > 4) {
+        archivedEntries = result[4]['items'] as List;
+        archivedNext = result[4]['next'] as String?;
+      }
     });
   }
 
@@ -259,6 +266,9 @@ class _HomeState extends State<Home> {
     account = null;
     card = null;
     entries = [];
+    archivedEntries = [];
+    showArchived = false;
+    archivedNext = null;
     documents = [];
     openTasks = [];
     completedTasks = [];
@@ -332,17 +342,88 @@ class _HomeState extends State<Home> {
     await refresh();
   }
 
-  Future<void> showEntry() async {
+  Future<void> showEntry([Map? entry]) async {
     final result = await showDialog<List<Map<String, dynamic>>>(
       context: context,
-      builder: (_) => const EditEntries(),
+      builder: (_) => EditEntries(
+        kind: entry?['kind'] as String?,
+        extracted: entry == null ? const [] : [entry],
+        editing: entry != null,
+      ),
     );
     if (result != null) {
       await run(() async {
-        await api.json('/me/medical-entries', body: result.single);
+        final row = result.single;
+        await api.json(
+          entry == null
+              ? '/me/medical-entries'
+              : '/me/medical-entries/${entry['id']}/edit',
+          body: {
+            ...row,
+            if (entry != null) ...{
+              'version': entry['version'],
+              'details': {...entry['details'] as Map, ...row['details'] as Map},
+            },
+          },
+        );
         await refresh();
       });
     }
+  }
+
+  Future<void> loadTimeline({required bool archived, String? after}) async {
+    final query = Uri(
+      queryParameters: {
+        if (archived) 'archived': '1',
+        if (after != null) 'after': after,
+      },
+    ).query;
+    final result = await api.json('/me/medical-entries?$query');
+    if (!mounted) return;
+    final rows = result['items'] as List;
+    setState(() {
+      if (archived) {
+        archivedEntries = after == null ? rows : [...archivedEntries, ...rows];
+        archivedNext = result['next'] as String?;
+      } else {
+        entries = after == null ? rows : [...entries, ...rows];
+        next = result['next'] as String?;
+      }
+      showArchived = archived;
+    });
+  }
+
+  Future<void> changeArchive(Map entry) async {
+    final archived = entry['archivedAt'] == null;
+    if (archived) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('أرشفة البند'),
+          content: const Text(
+            'لو البند منشور في بطاقة الطوارئ، الرابط الحالي هيتوقف.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('رجوع'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('أرشفة'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    await run(() async {
+      await api.json(
+        '/me/medical-entries/${entry['id']}/archive',
+        body: {'version': entry['version'], 'archived': archived},
+      );
+      await refresh();
+    });
   }
 
   Future<void> review(Map<String, dynamic> doc) async {
@@ -581,9 +662,15 @@ class _HomeState extends State<Home> {
         return [
           Text(
             account!['membership'] == null
-                ? 'تقدر تنضم لشركة باستخدام دعوة البريد.'
+                ? 'تقدر تنضم لشركة باستخدام كود الدعوة.'
                 : 'عضوية نشطة في ${account!['membership']['company']?['portalLabel'] ?? account!['membership']['company']?['name'] ?? 'شركتك'}.',
           ),
+          if (account!['membership'] != null)
+            OutlinedButton.icon(
+              onPressed: () => setState(() => tab = 2),
+              icon: const Icon(Icons.qr_code),
+              label: const Text('بطاقتي · QR'),
+            ),
           FilledButton(
             onPressed: busy
                 ? null
@@ -607,6 +694,8 @@ class _HomeState extends State<Home> {
         ];
       default:
         if (tab == 4) return taskBody();
+        final timeline = showArchived ? archivedEntries : entries;
+        final cursor = showArchived ? archivedNext : next;
         return [
           Text('ملفك الطبي', style: Theme.of(context).textTheme.headlineMedium),
           Wrap(
@@ -622,12 +711,26 @@ class _HomeState extends State<Home> {
               ),
             ],
           ),
-          FilledButton(
-            onPressed: busy ? null : showEntry,
-            child: const Text('إضافة للسجل'),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('السجل الحالي')),
+              ButtonSegment(value: true, label: Text('الأرشيف')),
+            ],
+            selected: {showArchived},
+            onSelectionChanged: busy
+                ? null
+                : (value) => run(() => loadTimeline(archived: value.single)),
           ),
-          if (entries.isEmpty) const Text('لسه ما أضفتش أي بنود للسجل.'),
-          for (final item in entries)
+          if (!showArchived)
+            FilledButton(
+              onPressed: busy ? null : showEntry,
+              child: const Text('إضافة للسجل'),
+            ),
+          if (timeline.isEmpty)
+            Text(
+              showArchived ? 'الأرشيف فاضي.' : 'لسه ما أضفتش أي بنود للسجل.',
+            ),
+          for (final item in timeline)
             Card(
               child: ListTile(
                 title: Text(item['title'] as String),
@@ -643,23 +746,29 @@ class _HomeState extends State<Home> {
                         '${fields[field.key]} ${field.value}',
                   ].whereType<String>().join(' · '),
                 ),
+                trailing: PopupMenuButton<String>(
+                  enabled: !busy,
+                  onSelected: (action) => action == 'edit'
+                      ? showEntry(item as Map)
+                      : changeArchive(item as Map),
+                  itemBuilder: (_) => [
+                    if (!showArchived)
+                      const PopupMenuItem(value: 'edit', child: Text('تعديل')),
+                    PopupMenuItem(
+                      value: 'archive',
+                      child: Text(showArchived ? 'استعادة' : 'أرشفة'),
+                    ),
+                  ],
+                ),
               ),
             ),
-          if (next != null)
+          if (cursor != null)
             OutlinedButton(
               onPressed: busy
                   ? null
-                  : () => run(() async {
-                      final result = await api.json(
-                        '/me/medical-entries?after=$next',
-                      );
-                      if (mounted) {
-                        setState(() {
-                          entries = [...entries, ...(result['items'] as List)];
-                          next = result['next'] as String?;
-                        });
-                      }
-                    }),
+                  : () => run(
+                      () => loadTimeline(archived: showArchived, after: cursor),
+                    ),
               child: const Text('عرض المزيد'),
             ),
         ];
@@ -1006,12 +1115,15 @@ class _AddTaskDialogState extends State<AddTaskDialog> {
 class EntryRow {
   EntryRow(Map initial)
     : title = TextEditingController(text: initial['title'] as String?),
+      date = TextEditingController(
+        text: (initial['occurredOn'] as String?)?.split('T').first,
+      ),
       values = {
         for (final key in fields.keys)
           key: TextEditingController(text: initial['details']?[key] as String?),
       };
   final TextEditingController title;
-  final TextEditingController date = TextEditingController();
+  final TextEditingController date;
   final Map<String, TextEditingController> values;
   void dispose() {
     title.dispose();
@@ -1028,10 +1140,12 @@ class EditEntries extends StatefulWidget {
     this.kind,
     this.image,
     this.extracted = const [],
+    this.editing = false,
   });
   final String? kind;
   final Uint8List? image;
   final List<dynamic> extracted;
+  final bool editing;
   @override
   State<EditEntries> createState() => _EditEntriesState();
 }
@@ -1058,7 +1172,13 @@ class _EditEntriesState extends State<EditEntries> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.image == null ? 'إضافة للسجل' : 'مراجعة المسودة'),
+    title: Text(
+      widget.editing
+          ? 'تعديل البند'
+          : widget.image == null
+          ? 'إضافة للسجل'
+          : 'مراجعة المسودة',
+    ),
     content: SizedBox(
       width: 480,
       child: Form(
@@ -1066,6 +1186,10 @@ class _EditEntriesState extends State<EditEntries> {
         child: ListView(
           shrinkWrap: true,
           children: [
+            if (widget.editing)
+              const Text(
+                'تعديل بند منشور في بطاقة الطوارئ بيوقف الرابط الحالي لحد ما تنشر الملخص من جديد.',
+              ),
             if (widget.image != null) ...[
               InteractiveViewer(
                 child: Image.memory(
@@ -1164,7 +1288,8 @@ class _EditEntriesState extends State<EditEntries> {
                             'occurredOn': row.date.text,
                           'details': {
                             for (final field in visibleFields)
-                              if (row.values[field]!.text.trim().isNotEmpty)
+                              if (widget.editing ||
+                                  row.values[field]!.text.trim().isNotEmpty)
                                 field: row.values[field]!.text.trim(),
                           },
                         },
@@ -1256,7 +1381,14 @@ class _ChooseSummaryState extends State<ChooseSummary> {
         onPressed: !consent || ids.isEmpty
             ? null
             : () => Navigator.pop(context, <String, dynamic>{
-                'ids': ids.toList(),
+                'ids': [
+                  for (final entry in widget.entries)
+                    if (ids.contains(entry['id'])) entry['id'],
+                ],
+                'versions': [
+                  for (final entry in widget.entries)
+                    if (ids.contains(entry['id'])) entry['version'] ?? 0,
+                ],
                 'name': name.text,
                 'consent': true,
                 'rotate': rotate,

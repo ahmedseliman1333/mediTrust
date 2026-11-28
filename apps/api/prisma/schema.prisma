@@ -100,6 +100,9 @@ model MedicalEntry {
   document    Document?      @relation(fields: [documentId, patientId], references: [id, patientId], onDelete: NoAction)
   reviewedBy  String         @db.Uuid
   createdAt   DateTime       @default(now())
+  editedAt    DateTime?      @db.Timestamptz(3)
+  archivedAt  DateTime?      @db.Timestamptz(3)
+  version     Int            @default(0)
 
   @@index([patientId, createdAt, id])
 }
@@ -135,6 +138,7 @@ model EmergencyProfile {
   publishedAt    DateTime
   tokenHash      String?        @unique
   tokenEncrypted String?
+  sourceEntryIds String[]     @default([]) @db.Uuid
 }
 
 model Company {

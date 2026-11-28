@@ -4,7 +4,7 @@ import {
   ParseUUIDPipe, Post, UseGuards,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
+import { IsEmail, IsIn, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, type Identity } from './auth.js';
 import { Companies, InvitationsMail } from './companies.js';
 import { Db } from './db.js';
@@ -24,7 +24,11 @@ class CompanyRequest {
   name!: string;
 }
 
-class InviteMember {
+class InviteDelivery {
+  @IsOptional() @IsIn(['email', 'manual']) delivery?: 'email' | 'manual';
+}
+
+class InviteMember extends InviteDelivery {
   @Transform(({ value }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
   @IsEmail()
   @MaxLength(254)
@@ -106,8 +110,8 @@ export class PortalController {
   }
 
   @Post('operations/companies/:companyId/activate')
-  async activate(@CurrentIdentity() identity: Identity, @Param('companyId', ParseUUIDPipe) companyId: string) {
-    return this.companies.activate(await this.accounts.current(identity), identity, companyId);
+  async activate(@CurrentIdentity() identity: Identity, @Param('companyId', ParseUUIDPipe) companyId: string, @Body() body?: InviteDelivery) {
+    return this.companies.activate(await this.accounts.current(identity), identity, companyId, body?.delivery === 'manual');
   }
 
   @Get('company-workspace')
@@ -139,7 +143,13 @@ export class PortalController {
 
   @Post('companies/:companyId/invitations')
   async invite(@CurrentIdentity() identity: Identity, @Param('companyId', ParseUUIDPipe) companyId: string, @Body() body: InviteMember) {
-    return this.companies.invite(await this.accounts.current(identity), identity, companyId, body.email);
+    return this.companies.invite(await this.accounts.current(identity), identity, companyId, body.email, body.delivery === 'manual');
+  }
+
+  @Post('companies/:companyId/invitations/:invitationId/revoke')
+  async revokeInvitation(@CurrentIdentity() identity: Identity, @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Param('invitationId', ParseUUIDPipe) invitationId: string) {
+    return this.companies.revokeInvitation(await this.accounts.current(identity), identity, companyId, invitationId);
   }
 
   @Post('invitations/accept')

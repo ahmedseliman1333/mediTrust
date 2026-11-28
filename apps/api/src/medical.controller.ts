@@ -25,10 +25,19 @@ class VersionDto {
   @IsInt() @Min(0) version!: number;
 }
 
+class EditEntryDto extends EntryDto {
+  @IsInt() @Min(0) version!: number;
+}
+
+class ArchiveEntryDto extends VersionDto {
+  @IsBoolean() archived!: boolean;
+}
+
 class TimelineQuery {
   @IsOptional() @IsUUID('4') after?: string;
   @IsOptional() @Transform(trim) @IsString() @MaxLength(120) q?: string;
   @IsOptional() @IsIn(['ALLERGY', 'CONDITION', 'MEDICATION', 'LAB_RESULT']) kind?: EntryInput['kind'];
+  @IsOptional() @IsIn(['1']) archived?: '1';
 }
 
 class TaskDto {
@@ -48,6 +57,7 @@ class ApprovalDto extends VersionDto {
 
 class PublishDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20) @ArrayUnique() @IsUUID('4', { each: true }) ids!: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsInt({ each: true }) @Min(0, { each: true }) versions?: number[];
   @IsOptional() @Transform(trim) @IsString() @MaxLength(120) name?: string;
   @Equals(true) consent!: true;
   @IsOptional() @IsBoolean() rotate?: boolean;
@@ -64,7 +74,7 @@ export class MedicalController {
 
   @Get('medical-entries')
   async timeline(@CurrentIdentity() identity: Identity, @Query() query: TimelineQuery) {
-    return this.patients.entries((await this.accounts.current(identity)).id, query.after, query.q, query.kind);
+    return this.patients.entries((await this.accounts.current(identity)).id, query.after, query.q, query.kind, query.archived === '1');
   }
 
   @Post('medical-entries/export')
@@ -104,6 +114,16 @@ export class MedicalController {
     return this.patients.add((await this.accounts.current(identity)).id, dto);
   }
 
+  @Post('medical-entries/:id/edit')
+  async edit(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EditEntryDto) {
+    return this.patients.edit((await this.accounts.current(identity)).id, id, dto.version, dto);
+  }
+
+  @Post('medical-entries/:id/archive')
+  async archive(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ArchiveEntryDto) {
+    return this.patients.archive((await this.accounts.current(identity)).id, id, dto.version, dto.archived);
+  }
+
   @Get('documents')
   async documents(@CurrentIdentity() identity: Identity) {
     return this.patients.listDocuments((await this.accounts.current(identity)).id);
@@ -139,7 +159,7 @@ export class MedicalController {
   @Post('emergency')
   async publish(@CurrentIdentity() identity: Identity, @Body() dto: PublishDto) {
     requireMfa(identity, true);
-    return this.emergency.publish((await this.accounts.current(identity)).id, dto.ids, dto.name, dto.rotate ?? false);
+    return this.emergency.publish((await this.accounts.current(identity)).id, dto.ids, dto.name, dto.rotate ?? false, dto.versions);
   }
 
   @Post('emergency/revoke')

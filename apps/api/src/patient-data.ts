@@ -10,10 +10,12 @@ export type Details = Partial<Record<DetailKey, string | null>>;
 export type ExtractedRow = { title: string | null; details: Details };
 export type EntryInput = { kind: EntryKind; title: string; details?: unknown; occurredOn?: string };
 
-const entrySelect = { id: true, kind: true, title: true, details: true, occurredOn: true, createdAt: true, documentId: true } as const;
+const entrySelect = { id: true, kind: true, title: true, details: true, occurredOn: true, createdAt: true,
+  documentId: true, editedAt: true, archivedAt: true, version: true } as const;
 const docSelect = { id: true, kind: true, status: true, createdAt: true, version: true, draft: true, provider: true } as const;
 const taskSelect = { id: true, kind: true, title: true, dueAt: true, completedAt: true } as const;
-const activityActions = ['medical.entry.created', 'medical.timeline.exported', 'medical.document.created', 'medical.document.approved',
+const activityActions = ['medical.entry.created', 'medical.entry.edited', 'medical.entry.archived', 'medical.entry.restored',
+  'medical.timeline.exported', 'medical.document.created', 'medical.document.approved',
   'medical.document.rejected', 'medical.emergency.published', 'medical.emergency.rotated', 'medical.emergency.revoked',
   'medical.task.created', 'medical.task.completed', 'medical.task.reopened'];
 
@@ -41,6 +43,10 @@ export async function patientAudit(tx: Prisma.TransactionClient, userId: string,
   await tx.auditEvent.create({ data: { actorId: userId, resourceId, action }, select: { id: true } });
 }
 
+export async function lockEmergencyProfile(tx: Prisma.TransactionClient, patientId: string) {
+  await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${patientId}, 0))) AS lock`;
+}
+
 @Injectable()
 export class PatientData {
   private readonly storage = new PrivateImages();
@@ -56,12 +62,13 @@ export class PatientData {
     });
   }
 
-  entries(userId: string, after?: string, query?: string, kind?: EntryKind) {
+  entries(userId: string, after?: string, query?: string, kind?: EntryKind, archived = false) {
     return this.scoped(userId, async (tx, patientId) => {
       const anchor = after && await tx.medicalEntry.findFirst({ where: { id: after, patientId }, select: { id: true, createdAt: true } });
       if (after && !anchor) throw new NotFoundException();
       const literal = query?.replace(/[\\%_]/g, '\\$&');
-      const rows = await tx.medicalEntry.findMany({ where: { patientId, kind, title: literal ? { contains: literal, mode: 'insensitive' } : undefined, ...(anchor ? { OR: [
+      const rows = await tx.medicalEntry.findMany({ where: { patientId, kind, archivedAt: archived ? { not: null } : null,
+        title: literal ? { contains: literal, mode: 'insensitive' } : undefined, ...(anchor ? { OR: [
         { createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } },
       ] } : {}) }, select: entrySelect, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 51 });
       await patientAudit(tx, userId, patientId, 'medical.timeline.read');
@@ -81,7 +88,7 @@ export class PatientData {
 
   overview(userId: string) {
     return this.scoped(userId, async (tx, patientId) => {
-      const entries = await tx.medicalEntry.groupBy({ by: ['kind'], where: { patientId }, _count: true });
+      const entries = await tx.medicalEntry.groupBy({ by: ['kind'], where: { patientId, archivedAt: null }, _count: true });
       const documents = await tx.document.groupBy({ by: ['status'], where: { patientId }, _count: true });
       const openTasks = await tx.personalTask.count({ where: { patientId, completedAt: null } });
       return {
@@ -134,6 +141,41 @@ export class PatientData {
         details: validatedDetails(input.details), occurredOn: dateOrNull(input.occurredOn), reviewedBy: userId }, select: entrySelect });
       await patientAudit(tx, userId, row.id, 'medical.entry.created');
       return row;
+    });
+  }
+
+  edit(userId: string, id: string, version: number, input: EntryInput) {
+    return this.changeEntry(userId, id, version, 'medical.entry.edited', (current) => {
+      if (current.archivedAt) throw new ConflictException('Restore the entry before editing it');
+      if (current.kind !== input.kind) throw new BadRequestException('The entry kind must stay the same');
+      return { title: input.title, details: validatedDetails(input.details), occurredOn: dateOrNull(input.occurredOn), editedAt: new Date() };
+    });
+  }
+
+  archive(userId: string, id: string, version: number, archived: boolean) {
+    return this.changeEntry(userId, id, version, archived ? 'medical.entry.archived' : 'medical.entry.restored',
+      (current) => !!current.archivedAt === archived ? null : { archivedAt: archived ? new Date() : null });
+  }
+
+  private changeEntry(userId: string, id: string, version: number, action: string,
+    change: (current: Prisma.MedicalEntryGetPayload<{ select: typeof entrySelect }>) => Prisma.MedicalEntryUpdateInput | null) {
+    return this.scoped(userId, async (tx, patientId) => {
+      await lockEmergencyProfile(tx, patientId);
+      const current = await tx.medicalEntry.findFirst({ where: { id, patientId }, select: entrySelect });
+      if (!current) throw new NotFoundException();
+      if (current.version !== version) throw new ConflictException('The entry changed. Reload and try again.');
+      const data = change(current);
+      if (!data) return current;
+      const updated = await tx.medicalEntry.update({ where: { id, patientId }, data: { ...data, version: { increment: 1 } }, select: entrySelect });
+      await patientAudit(tx, userId, id, action);
+      if (!current.archivedAt) {
+        // A published snapshot needs new consent when one of its entries changes. Old snapshots lack source IDs.
+        const revoked = await tx.emergencyProfile.updateMany({ where: { patientId, tokenHash: { not: null },
+          OR: [{ sourceEntryIds: { has: id } }, { sourceEntryIds: { isEmpty: true } }] },
+          data: { tokenHash: null, tokenEncrypted: null } });
+        if (revoked.count) await patientAudit(tx, userId, patientId, 'medical.emergency.revoked');
+      }
+      return updated;
     });
   }
 

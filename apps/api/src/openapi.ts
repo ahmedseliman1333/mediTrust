@@ -34,6 +34,15 @@ const entry = object({ kind: { ...string, enum: ['ALLERGY', 'CONDITION', 'MEDICA
 entry.required = ['kind', 'title'];
 const version = { type: 'integer', minimum: 0 };
 const tokenPattern = { ...string, pattern: '^[A-Za-z0-9_-]{43}$' };
+const delivery = { ...string, enum: ['email', 'manual'], default: 'email' };
+const issuedInvitation = object({ ...invitation, email, token: tokenPattern });
+issuedInvitation.required = Object.keys(invitation);
+const inviteRequest = object({ email, delivery });
+inviteRequest.required = ['email'];
+const savedEntry = object({ ...entry.properties, id: uuid, createdAt: date, editedAt: nullableDate, archivedAt: nullableDate, version,
+  documentId: { ...uuid, nullable: true }, occurredOn: nullableDate });
+const entryEdit = object({ ...entry.properties, version });
+entryEdit.required = [...entry.required, 'version'];
 const count = { type: 'integer', minimum: 0 };
 const totals = { type: 'object', additionalProperties: count };
 const eventItem = object({ id: uuid, action: string, createdAt: date });
@@ -48,7 +57,7 @@ const summary = object({ name: { ...string, nullable: true }, entries: rows(obje
 const card = { type: 'object', required: ['active'], properties: { active: { type: 'boolean' }, url: { ...string, format: 'uri' }, summary, publishedAt: date } };
 const document = object({ id: uuid, kind: { ...string, enum: ['PRESCRIPTION', 'LAB_REPORT'] }, status: string, version, createdAt: date,
   draft: { type: 'object', nullable: true }, provider: { ...string, nullable: true } });
-const emergencySelection = object({ ids: { ...rows(uuid), minItems: 1, maxItems: 20, uniqueItems: true }, name: { ...string, maxLength: 120 },
+const emergencySelection = object({ ids: { ...rows(uuid), minItems: 1, maxItems: 20, uniqueItems: true }, versions: { ...rows(version), maxItems: 20 }, name: { ...string, maxLength: 120 },
   consent: { type: 'boolean', enum: [true] }, rotate: { type: 'boolean' } });
 emergencySelection.required = ['ids', 'consent'];
 
@@ -86,7 +95,8 @@ export const openApi = {
       post: operation('Request company registration', ref('Company'), { created: true, body: object({ name: { ...string, minLength: 2, maxLength: 120 } }) }),
     },
     '/operations/company-requests': { get: operation('List company requests and companies still waiting for an administrator', rows(ref('Company'))) },
-    '/operations/companies/{companyId}/activate': { post: operation('Activate a company and invite its first admin', ref('Invitation'), { created: true, params: ['companyId'] }) },
+    '/operations/companies/{companyId}/activate': { post: { ...operation('Activate a company and invite its first admin', issuedInvitation, { created: true, params: ['companyId'] }),
+      requestBody: { required: false, content: json({ type: 'object', properties: { delivery } }) } } },
     '/company-workspace': { get: operation('List companies you administer', rows(object({ ...membership, company: ref('Company') }))) },
     '/companies/{companyId}/overview': { get: operation('Company membership metrics and administrative activity',
       object({ company: brandedCompany, active: count, ended: count, pending: count, activity: rows(eventItem) }), { params: ['companyId'] }) },
@@ -95,21 +105,26 @@ export const openApi = {
     '/companies/{companyId}/memberships': { get: operation('List company members', rows(object({ ...membership, user: object({ email }) })), { params: ['companyId'] }) },
     '/companies/{companyId}/invitations': {
       get: operation('List company member invitations', rows(object({ ...invitation, email })), { params: ['companyId'] }),
-      post: operation('Email a member invitation', ref('Invitation'), { params: ['companyId'], created: true, body: object({ email }) }),
+      post: operation('Issue a member invitation by email or return a one-time code with recent MFA', issuedInvitation, { params: ['companyId'], created: true, body: inviteRequest }),
     },
+    '/companies/{companyId}/invitations/{invitationId}/revoke': { post: operation('Revoke a pending member invitation', ref('Invitation'),
+      { params: ['companyId', 'invitationId'], created: true }) },
     '/invitations/accept': { post: operation('Accept your verified email invitation', ref('Membership'), {
       created: true, body: object({ token: { ...string, pattern: '^[A-Za-z0-9_-]{43}$' } }),
     }) },
     '/companies/{companyId}/memberships/{membershipId}/end': { post: operation('End a membership in your company', ref('Membership'), { params: ['companyId', 'membershipId'], created: true }) },
     '/me/medical-entries': {
-      get: { ...operation('Read private timeline', object({ items: rows(object({ ...entry.properties, id: uuid, createdAt: date,
-        documentId: { ...uuid, nullable: true }, occurredOn: nullableDate })), next: { ...uuid, nullable: true } })),
+      get: { ...operation('Read private timeline or archive', object({ items: rows(savedEntry), next: { ...uuid, nullable: true } })),
         parameters: [{ name: 'after', in: 'query', schema: uuid }, { name: 'q', in: 'query', schema: { ...string, maxLength: 120 } },
-          { name: 'kind', in: 'query', schema: entry.properties.kind }] },
-      post: operation('Add a self-reported entry', { type: 'object' }, { body: entry, created: true }),
+          { name: 'kind', in: 'query', schema: entry.properties.kind }, { name: 'archived', in: 'query', schema: { ...string, enum: ['1'] } }] },
+      post: operation('Add a self-reported entry', savedEntry, { body: entry, created: true }),
     },
+    '/me/medical-entries/{id}/edit': { post: operation('Correct an active entry with version checking', savedEntry,
+      { params: ['id'], body: entryEdit, created: true }) },
+    '/me/medical-entries/{id}/archive': { post: operation('Archive or restore an entry with version checking', savedEntry,
+      { params: ['id'], body: object({ version, archived: { type: 'boolean' } }), created: true }) },
     '/me/medical-entries/export': { post: operation('Download own approved timeline after recent MFA', object({ exportedAt: date,
-      entries: rows(object({ ...entry.properties, id: uuid, createdAt: date, documentId: { ...uuid, nullable: true }, occurredOn: nullableDate })) }), { created: true }) },
+      entries: rows(savedEntry) }), { created: true }) },
     '/me/overview': { get: operation('Counts for the individual dashboard', object({ entries: totals, documents: totals, openTasks: count })) },
     '/me/activity': { get: operation('My recent account actions and emergency summary opens', rows(eventItem)) },
     '/me/tasks': { get: operation('Private appointment and follow-up lists', object({ open: rows(task), completed: rows(task) })),
