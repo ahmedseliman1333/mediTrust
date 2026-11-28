@@ -373,10 +373,7 @@ class _HomeState extends State<Home> {
 
   Future<void> loadTimeline({required bool archived, String? after}) async {
     final query = Uri(
-      queryParameters: {
-        if (archived) 'archived': '1',
-        if (after != null) 'after': after,
-      },
+      queryParameters: {if (archived) 'archived': '1', 'after': ?after},
     ).query;
     final result = await api.json('/me/medical-entries?$query');
     if (!mounted) return;
