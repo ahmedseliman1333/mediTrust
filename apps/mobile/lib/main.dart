@@ -571,11 +571,12 @@ class _HomeState extends State<Home> {
 
   Future<void> openActivity() => run(() async {
     final rows = await api.json('/me/activity') as List<dynamic>;
-    if (mounted)
+    if (mounted) {
       setState(() {
         activity = rows;
         showActivity = true;
       });
+    }
   });
 
   Future<void> shareCard(BuildContext anchor) async {
@@ -626,7 +627,7 @@ class _HomeState extends State<Home> {
         ),
       ];
     }
-    if (showActivity)
+    if (showActivity) {
       return [
         Text('سجل النشاط', style: Theme.of(context).textTheme.headlineMedium),
         if (activity.isEmpty) const Text('مفيش نشاط مسجّل لحد دلوقتي.'),
@@ -641,6 +642,7 @@ class _HomeState extends State<Home> {
             ),
           ),
       ];
+    }
     switch (tab) {
       case 1:
         return [
@@ -1011,12 +1013,13 @@ class _HomeState extends State<Home> {
                 tooltip: 'الحساب والدعم',
                 enabled: !busy,
                 onSelected: (page) {
-                  if (page == 'activity')
+                  if (page == 'activity') {
                     openActivity();
-                  else if (page == 'account')
+                  } else if (page == 'account') {
                     openPortal('/login?page=account');
-                  else
+                  } else {
                     openPortal('/$page');
+                  }
                 },
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'activity', child: Text('سجل النشاط')),
