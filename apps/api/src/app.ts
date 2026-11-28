@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  Body, ConflictException, Controller, ForbiddenException, Get, Header, Module, Param,
+  Body, ConflictException, Controller, Get, Header, Module, Param,
   ParseUUIDPipe, Post, UseGuards,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
@@ -13,6 +13,7 @@ import { EmergencyController, MedicalController } from './medical.controller.js'
 import { PatientData } from './patient-data.js';
 import { BrowserAuth } from './web-auth.js';
 import { openApi } from './openapi.js';
+import { AccountController } from './account.controller.js';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
 
@@ -76,10 +77,10 @@ export class PortalController {
         VALUES (${randomUUID()}::uuid, ${identity.subject}, ${identity.email}) ON CONFLICT DO NOTHING`;
       const user = await tx.user.findUnique({ where: { subject: identity.subject } });
       if (!user || user.email !== identity.email) throw new ConflictException('Identity requires verification by support');
-      if (user.disabledAt) throw new ForbiddenException();
+      this.accounts.requireActive(user, identity);
       await tx.patientProfile.createMany({ data: [{ userId: user.id }], skipDuplicates: true });
       const profile = await tx.patientProfile.findUniqueOrThrow({ where: { userId: user.id }, select: { id: true } });
-      return { id: user.id, email: user.email, name: identity.name, patientId: profile.id };
+      return { id: user.id, email: user.email, name: user.displayName ?? identity.name, patientId: profile.id };
     });
   }
 
@@ -91,7 +92,7 @@ export class PortalController {
       where: { userId: user.id, role: 'MEMBER', endedAt: null, company: { status: 'ACTIVE' } },
       select: { id: true, companyId: true, joinedAt: true, company: { select: { name: true, portalLabel: true, supportEmail: true, accentColor: true } } },
     });
-    return { id: user.id, email: user.email, name: identity.name, patientId: profile.id, membership };
+    return { id: user.id, email: user.email, name: user.displayName ?? identity.name, patientId: profile.id, membership };
   }
 
   @Post('company-requests')
@@ -167,6 +168,6 @@ export class PortalController {
   }
 }
 
-@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth],
+@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController],
   providers: [Db, Accounts, OidcGuard, Companies, InvitationsMail, PatientData, Emergency] })
 export class AppModule {}

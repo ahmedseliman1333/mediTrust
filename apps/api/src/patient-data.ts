@@ -62,12 +62,12 @@ export class PatientData {
     });
   }
 
-  entries(userId: string, after?: string, query?: string, kind?: EntryKind, archived = false) {
+  entries(userId: string, after?: string, query?: string, kind?: EntryKind, archived = false, emergencyOnly = false) {
     return this.scoped(userId, async (tx, patientId) => {
       const anchor = after && await tx.medicalEntry.findFirst({ where: { id: after, patientId }, select: { id: true, createdAt: true } });
       if (after && !anchor) throw new NotFoundException();
       const literal = query?.replace(/[\\%_]/g, '\\$&');
-      const rows = await tx.medicalEntry.findMany({ where: { patientId, kind, archivedAt: archived ? { not: null } : null,
+      const rows = await tx.medicalEntry.findMany({ where: { patientId, kind: emergencyOnly ? { not: 'LAB_RESULT' } : kind, archivedAt: archived ? { not: null } : null,
         title: literal ? { contains: literal, mode: 'insensitive' } : undefined, ...(anchor ? { OR: [
         { createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } },
       ] } : {}) }, select: entrySelect, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 51 });

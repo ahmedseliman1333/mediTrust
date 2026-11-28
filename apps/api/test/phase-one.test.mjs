@@ -492,4 +492,75 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     await api('POST', '/emergency/lookup', null, 201, { token: new URL(secondCard.url).hash.slice(1) });
     assert.equal(messages.length, mailBefore);
   });
+
+  await context.test('profile, data requests and platform account actions enforce their own permissions', async () => {
+    const memberIdentity = identity('support-member');
+    const bearer = await token(memberIdentity);
+    const account = await api('POST', '/individuals/register', bearer, 201);
+    const name = 'اسم عرض تجريبي';
+    await api('POST', '/me/account', bearer, 400, { displayName: name, email: 'another@example.test' });
+    await api('POST', '/me/account', bearer, 201, { displayName: name });
+    assert.equal((await api('GET', '/me', bearer, 200)).name, name);
+    const request = await api('POST', '/me/support', bearer, 201, { kind: 'DELETION', message: 'طلب بيانات تجريبي' });
+    assert.equal(request.status, 'OPEN');
+    assert.deepEqual(await api('GET', '/me/support', outsider, 200), []);
+    assert.deepEqual(await runtime.supportRequest.findMany(), []);
+    await api('GET', '/operations/support', adminB, 403);
+    await api('GET', '/operations/accounts', bearer, 403);
+    assert.ok((await api('GET', '/operations/support', ops, 200)).some(({ id }) => id === request.id));
+    const requestState = `/operations/support/${request.id}/state`;
+    await api('POST', requestState, adminB, 403, { status: 'RESOLVED' });
+    assert.equal((await api('POST', requestState, ops, 201, { status: 'RESOLVED' })).status, 'RESOLVED');
+    assert.equal((await api('GET', '/me/support', bearer, 200))[0].status, 'RESOLVED');
+
+    const list = await api('GET', `/operations/accounts?${new URLSearchParams({ q: memberIdentity.email })}`, ops, 200);
+    assert.deepEqual(list.map(({ id }) => id), [account.id]);
+    const state = `/operations/accounts/${account.id}/state`;
+    const stale = await token(operator, { mfa: true, age: 400 });
+    await api('POST', state, stale, 403, { disabled: true });
+    await api('POST', state, ops, 201, { disabled: true });
+    await api('GET', '/me', bearer, 403);
+    await api('POST', state, ops, 201, { disabled: false });
+    await api('POST', '/individuals/register', bearer, 403);
+    const events = await api('GET', '/operations/activity', ops, 200);
+    assert.ok(events.some(({ action, resourceId }) => action === 'platform.account.disabled' && resourceId === account.id));
+    assert.ok(events.some(({ action, resourceId }) => action === 'support.status.changed' && resourceId === request.id));
+    assert.ok(events.every(({ action }) => !action.startsWith('medical.')));
+  });
+
+  await context.test('public help pages and secure account actions use their expected routes', async () => {
+    for (const [path, status] of [['/privacy', 200], ['/support', 200], ['/unknown-page', 404]]) {
+      const response = await fetch(origin + path);
+      assert.equal(response.status, status);
+      assert.match(response.headers.get('content-type'), /text\/html/);
+      assert.match(await response.text(), /id="root"/);
+    }
+    const password = await fetch(`${base}/auth/password`, { redirect: 'manual' });
+    const action = new URL(password.headers.get('location'));
+    assert.equal(action.searchParams.get('kc_action'), 'UPDATE_PASSWORD');
+    assert.equal(action.searchParams.get('acr_values'), 'mfa');
+    assert.equal(action.searchParams.get('code_challenge_method'), 'S256');
+    const sessions = await fetch(`${base}/auth/sessions`, { redirect: 'manual' });
+    const consoleUrl = new URL(sessions.headers.get('location'));
+    assert.equal(consoleUrl.origin, new URL(issuer).origin);
+    assert.ok(consoleUrl.pathname.startsWith('/realm/account/'));
+  });
+
+  await context.test('emergency selection searches and pages beyond the first fifty records', async () => {
+    const account = await api('GET', '/me', person, 200);
+    await owner.medicalEntry.createMany({ data: Array.from({ length: 51 }, (_, i) => ({
+      patientId: account.patientId, reviewedBy: account.id, kind: 'CONDITION', details: {},
+      title: i ? `حالة اختبار ${i}` : 'أقدم بند للطوارئ', createdAt: new Date(Date.now() + i * 1000),
+    })) });
+    const path = '/me/emergency/entries';
+    const page = await api('GET', path, person, 200);
+    assert.equal(page.items.length, 50);
+    assert.ok(page.next && !page.items.some(({ title }) => title === 'أقدم بند للطوارئ'));
+    const older = await api('GET', `${path}?after=${page.next}`, person, 200);
+    assert.ok(older.items.some(({ title }) => title === 'أقدم بند للطوارئ'));
+    const search = `${path}?${new URLSearchParams({ q: 'أقدم بند' })}`;
+    assert.equal((await api('GET', search, person, 200)).items.length, 1);
+    assert.deepEqual((await api('GET', search, outsider, 200)).items, []);
+    await api('GET', `${path}?after=${page.next}`, outsider, 404);
+  });
 });

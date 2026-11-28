@@ -13,6 +13,7 @@ export interface Identity {
   name: string | null;
   mfa: boolean;
   authTime: number | undefined;
+  issuedAt: number;
 }
 
 interface AuthenticatedRequest extends WebRequest {
@@ -60,6 +61,7 @@ export class OidcGuard implements CanActivate {
         name: typeof payload.name === 'string' ? payload.name.trim().slice(0, 160) || null : null,
         mfa: payload.acr === this.mfaAcr,
         authTime: typeof payload.auth_time === 'number' ? payload.auth_time : undefined,
+        issuedAt: payload.iat!,
       };
       return true;
     } catch {
@@ -86,7 +88,14 @@ export class Accounts {
 
   async current(identity: Identity): Promise<User> {
     const user = await this.db.user.findUnique({ where: { subject: identity.subject } });
-    if (!user || user.disabledAt || user.email !== identity.email) throw new ForbiddenException();
+    if (!user || user.email !== identity.email) throw new ForbiddenException();
+    this.requireActive(user, identity);
     return user;
+  }
+
+  requireActive(user: User, identity: Identity) {
+    if (user.disabledAt || (user.sessionsValidAfter && (identity.authTime ?? identity.issuedAt) * 1000 <= user.sessionsValidAfter.getTime())) {
+      throw new ForbiddenException();
+    }
   }
 }

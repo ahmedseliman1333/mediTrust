@@ -193,6 +193,24 @@ class PortalApi {
   }
 }
 
+const activityLabels = {
+  'medical.entry.created': 'إضافة بند للسجل',
+  'medical.entry.edited': 'تعديل بند',
+  'medical.entry.archived': 'أرشفة بند',
+  'medical.entry.restored': 'استعادة بند',
+  'medical.timeline.exported': 'تنزيل السجل',
+  'medical.document.created': 'رفع مستند',
+  'medical.document.approved': 'اعتماد نتيجة المراجعة',
+  'medical.document.rejected': 'رفض مسودة مستند',
+  'medical.emergency.published': 'نشر بطاقة الطوارئ',
+  'medical.emergency.rotated': 'استبدال بطاقة الطوارئ',
+  'medical.emergency.revoked': 'إيقاف بطاقة الطوارئ',
+  'medical.emergency.scanned': 'فتح ملخص الطوارئ عبر البطاقة',
+  'medical.task.created': 'إضافة متابعة',
+  'medical.task.completed': 'إكمال متابعة',
+  'medical.task.reopened': 'إعادة فتح متابعة',
+};
+
 class Home extends StatefulWidget {
   const Home({super.key});
   @override
@@ -203,12 +221,16 @@ class _HomeState extends State<Home> {
   final api = PortalApi();
   final picker = ImagePicker();
   final qrKey = GlobalKey();
+  final historySearch = TextEditingController();
   List<dynamic> entries = [], documents = [];
   List<dynamic> archivedEntries = [];
   List<dynamic> openTasks = [], completedTasks = [];
   Map<String, dynamic>? account, card;
   bool showCompleted = false;
   bool showArchived = false;
+  bool showActivity = false;
+  List<dynamic> activity = [];
+  String timelineQuery = '', timelineKind = 'all', searchKind = 'all';
   Uint8List? pendingImage;
   String uploadKind = 'PRESCRIPTION';
   String? error, next, archivedNext;
@@ -226,6 +248,12 @@ class _HomeState extends State<Home> {
     loadSignInOptions();
   }
 
+  @override
+  void dispose() {
+    historySearch.dispose();
+    super.dispose();
+  }
+
   Future<void> loadSignInOptions() async {
     try {
       final options = await api.json('/auth/options');
@@ -240,11 +268,11 @@ class _HomeState extends State<Home> {
   Future<void> refresh() async {
     final current = await api.account();
     final result = await Future.wait([
-      api.json('/me/medical-entries'),
+      api.json(timelinePath()),
       api.json('/me/documents'),
       api.json('/me/emergency'),
       api.json('/me/tasks'),
-      if (showArchived) api.json('/me/medical-entries?archived=1'),
+      if (showArchived) api.json(timelinePath(archived: true)),
     ]);
     if (!mounted) return;
     setState(() {
@@ -268,6 +296,12 @@ class _HomeState extends State<Home> {
     entries = [];
     archivedEntries = [];
     showArchived = false;
+    showActivity = false;
+    activity = [];
+    historySearch.clear();
+    timelineQuery = '';
+    timelineKind = 'all';
+    searchKind = 'all';
     archivedNext = null;
     documents = [];
     openTasks = [];
@@ -371,11 +405,34 @@ class _HomeState extends State<Home> {
     }
   }
 
-  Future<void> loadTimeline({required bool archived, String? after}) async {
+  String timelinePath({
+    bool archived = false,
+    String? after,
+    String? q,
+    String? kind,
+  }) {
+    final text = q ?? timelineQuery;
+    final category = kind ?? timelineKind;
     final query = Uri(
-      queryParameters: {if (archived) 'archived': '1', 'after': ?after},
+      queryParameters: {
+        if (archived) 'archived': '1',
+        'after': ?after,
+        if (text.isNotEmpty) 'q': text,
+        if (category != 'all') 'kind': category,
+      },
     ).query;
-    final result = await api.json('/me/medical-entries?$query');
+    return '/me/medical-entries?$query';
+  }
+
+  Future<void> loadTimeline({
+    required bool archived,
+    String? after,
+    String? q,
+    String? kind,
+  }) async {
+    final result = await api.json(
+      timelinePath(archived: archived, after: after, q: q, kind: kind),
+    );
     if (!mounted) return;
     final rows = result['items'] as List;
     setState(() {
@@ -387,6 +444,8 @@ class _HomeState extends State<Home> {
         next = result['next'] as String?;
       }
       showArchived = archived;
+      timelineQuery = q ?? timelineQuery;
+      timelineKind = kind ?? timelineKind;
     });
   }
 
@@ -457,11 +516,20 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> publish() async {
-    final eligible = entries.where((e) => e['kind'] != 'LAB_RESULT').toList();
+    Map<String, dynamic>? choices;
+    await run(() async {
+      choices = await emergencyChoices('', null);
+    });
+    if (!mounted || choices == null) return;
+    final current = choices!;
     final selection = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) =>
-          ChooseSummary(entries: eligible, active: card?['active'] == true),
+      builder: (_) => ChooseSummary(
+        entries: current['items'] as List<dynamic>,
+        next: current['next'] as String?,
+        lookup: emergencyChoices,
+        active: card?['active'] == true,
+      ),
     );
     if (selection == null) return;
     await run(() async {
@@ -470,6 +538,45 @@ class _HomeState extends State<Home> {
       await refresh();
     });
   }
+
+  Future<Map<String, dynamic>> emergencyChoices(String q, String? after) async {
+    final query = Uri(queryParameters: {'q': q, 'after': ?after}).query;
+    return await api.json('/me/emergency/entries?$query')
+        as Map<String, dynamic>;
+  }
+
+  Future<void> exportHistory(BuildContext anchor) async {
+    final box = anchor.findRenderObject() as RenderBox?;
+    final origin = box == null
+        ? null
+        : box.localToGlobal(Offset.zero) & box.size;
+    await run(() async {
+      await api.login(fresh: true);
+      final history = await api.json('/me/medical-entries/export', body: {});
+      if (!mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [
+            XFile.fromData(
+              Uint8List.fromList(utf8.encode(jsonEncode(history))),
+              mimeType: 'application/json',
+            ),
+          ],
+          fileNameOverrides: ['medical-history.json'],
+          sharePositionOrigin: origin,
+        ),
+      );
+    });
+  }
+
+  Future<void> openActivity() => run(() async {
+    final rows = await api.json('/me/activity') as List<dynamic>;
+    if (mounted)
+      setState(() {
+        activity = rows;
+        showActivity = true;
+      });
+  });
 
   Future<void> shareCard(BuildContext anchor) async {
     final boundary =
@@ -519,6 +626,21 @@ class _HomeState extends State<Home> {
         ),
       ];
     }
+    if (showActivity)
+      return [
+        Text('سجل النشاط', style: Theme.of(context).textTheme.headlineMedium),
+        if (activity.isEmpty) const Text('مفيش نشاط مسجّل لحد دلوقتي.'),
+        for (final item in activity)
+          ListTile(
+            title: Text(activityLabels[item['action']] ?? 'نشاط مسجّل'),
+            subtitle: Text(
+              DateTime.parse(item['createdAt'] as String)
+                  .toLocal()
+                  .toString()
+                  .substring(0, 16),
+            ),
+          ),
+      ];
     switch (tab) {
       case 1:
         return [
@@ -718,6 +840,51 @@ class _HomeState extends State<Home> {
                 ? null
                 : (value) => run(() => loadTimeline(archived: value.single)),
           ),
+          TextField(
+            controller: historySearch,
+            maxLength: 120,
+            textInputAction: TextInputAction.search,
+            onSubmitted: busy
+                ? null
+                : (value) => run(
+                    () => loadTimeline(
+                      archived: showArchived,
+                      q: value.trim(),
+                      kind: searchKind,
+                    ),
+                  ),
+            decoration: const InputDecoration(labelText: 'ابحث في السجل الطبي'),
+          ),
+          DropdownButtonFormField<String>(
+            initialValue: searchKind,
+            decoration: const InputDecoration(labelText: 'نوع البند'),
+            items: [
+              const DropdownMenuItem(value: 'all', child: Text('كل الأنواع')),
+              for (final entry in kinds.entries)
+                DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+            ],
+            onChanged: busy
+                ? null
+                : (value) => setState(() => searchKind = value!),
+          ),
+          OutlinedButton(
+            onPressed: busy
+                ? null
+                : () => run(
+                    () => loadTimeline(
+                      archived: showArchived,
+                      q: historySearch.text.trim(),
+                      kind: searchKind,
+                    ),
+                  ),
+            child: const Text('بحث'),
+          ),
+          Builder(
+            builder: (anchor) => TextButton(
+              onPressed: busy ? null : () => exportHistory(anchor),
+              child: const Text('تنزيل السجل الصحي'),
+            ),
+          ),
           if (!showArchived)
             FilledButton(
               onPressed: busy ? null : showEntry,
@@ -840,6 +1007,24 @@ class _HomeState extends State<Home> {
         : AppBar(
             title: Text(account?['name'] as String? ?? 'ملفي'),
             actions: [
+              PopupMenuButton<String>(
+                tooltip: 'الحساب والدعم',
+                enabled: !busy,
+                onSelected: (page) {
+                  if (page == 'activity')
+                    openActivity();
+                  else if (page == 'account')
+                    openPortal('/login?page=account');
+                  else
+                    openPortal('/$page');
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'activity', child: Text('سجل النشاط')),
+                  PopupMenuItem(value: 'account', child: Text('حسابي والأمان')),
+                  PopupMenuItem(value: 'support', child: Text('الدعم')),
+                  PopupMenuItem(value: 'privacy', child: Text('الخصوصية')),
+                ],
+              ),
               if (account != null)
                 IconButton(
                   tooltip: 'تسجيل الخروج',
@@ -857,7 +1042,10 @@ class _HomeState extends State<Home> {
         ? null
         : NavigationBar(
             selectedIndex: tab,
-            onDestinationSelected: (index) => setState(() => tab = index),
+            onDestinationSelected: (index) => setState(() {
+              tab = index;
+              showActivity = false;
+            }),
             destinations: const [
               NavigationDestination(
                 icon: Icon(Icons.medical_information_outlined),
@@ -1301,20 +1489,58 @@ class _EditEntriesState extends State<EditEntries> {
 }
 
 class ChooseSummary extends StatefulWidget {
-  const ChooseSummary({super.key, required this.entries, required this.active});
+  const ChooseSummary({
+    super.key,
+    required this.entries,
+    required this.active,
+    this.next,
+    this.lookup,
+  });
   final List<dynamic> entries;
   final bool active;
+  final String? next;
+  final Future<Map<String, dynamic>> Function(String, String?)? lookup;
   @override
   State<ChooseSummary> createState() => _ChooseSummaryState();
 }
 
 class _ChooseSummaryState extends State<ChooseSummary> {
   final name = TextEditingController();
-  final ids = <String>{};
+  final search = TextEditingController();
+  final selected = <String, dynamic>{};
+  late List<dynamic> entries = widget.entries;
+  late String? next = widget.next;
+  String query = '';
+  bool loading = false, error = false;
   bool consent = false, rotate = false;
+
+  Future<void> load(String q, [String? after]) async {
+    final lookup = widget.lookup;
+    if (lookup == null || loading) return;
+    setState(() {
+      loading = true;
+      error = false;
+    });
+    try {
+      final result = await lookup(q, after);
+      if (!mounted) return;
+      final page = result['items'] as List<dynamic>;
+      setState(() {
+        entries = after == null ? page : [...entries, ...page];
+        next = result['next'] as String?;
+        query = q;
+      });
+    } catch (_) {
+      if (mounted) setState(() => error = true);
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
   @override
   void dispose() {
     name.dispose();
+    search.dispose();
     super.dispose();
   }
 
@@ -1334,11 +1560,27 @@ class _ChooseSummaryState extends State<ChooseSummary> {
             maxLength: 120,
             decoration: const InputDecoration(labelText: 'اسم للعرض (اختياري)'),
           ),
-          if (widget.entries.isEmpty)
+          if (widget.lookup != null) ...[
+            TextField(
+              controller: search,
+              maxLength: 120,
+              textInputAction: TextInputAction.search,
+              decoration: const InputDecoration(
+                labelText: 'ابحث عن بند للطوارئ',
+              ),
+              onSubmitted: (value) => load(value.trim()),
+            ),
+            OutlinedButton(
+              onPressed: loading ? null : () => load(search.text.trim()),
+              child: const Text('بحث'),
+            ),
+          ],
+          if (error) const Text('تعذّر تحميل البنود. جرّب البحث مرة تانية.'),
+          if (entries.isEmpty && !loading && !error)
             const Text('أضف حالة مرضية أو حساسية أو دواء إلى السجل.'),
-          for (final entry in widget.entries)
+          for (final entry in entries)
             CheckboxListTile(
-              value: ids.contains(entry['id']),
+              value: selected.containsKey(entry['id']),
               title: Text(entry['title'] as String),
               subtitle: Text(
                 [
@@ -1349,11 +1591,31 @@ class _ChooseSummaryState extends State<ChooseSummary> {
               onChanged: (value) => setState(() {
                 final id = entry['id'] as String;
                 if (value != true) {
-                  ids.remove(id);
-                } else if (ids.length < 20) {
-                  ids.add(id);
+                  selected.remove(id);
+                } else if (selected.length < 20) {
+                  selected[id] = entry;
                 }
+                consent = false;
               }),
+            ),
+          if (next != null)
+            OutlinedButton(
+              onPressed: loading ? null : () => load(query, next),
+              child: const Text('عرض بنود أقدم'),
+            ),
+          if (selected.isNotEmpty)
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final entry in selected.entries)
+                  InputChip(
+                    label: Text(entry.value['title'] as String),
+                    onDeleted: () => setState(() {
+                      selected.remove(entry.key);
+                      consent = false;
+                    }),
+                  ),
+              ],
             ),
           if (widget.active)
             CheckboxListTile(
@@ -1375,16 +1637,12 @@ class _ChooseSummaryState extends State<ChooseSummary> {
         child: const Text('رجوع'),
       ),
       FilledButton(
-        onPressed: !consent || ids.isEmpty
+        onPressed: !consent || selected.isEmpty
             ? null
             : () => Navigator.pop(context, <String, dynamic>{
-                'ids': [
-                  for (final entry in widget.entries)
-                    if (ids.contains(entry['id'])) entry['id'],
-                ],
+                'ids': selected.keys.toList(),
                 'versions': [
-                  for (final entry in widget.entries)
-                    if (ids.contains(entry['id'])) entry['version'] ?? 0,
+                  for (final entry in selected.values) entry['version'] ?? 0,
                 ],
                 'name': name.text,
                 'consent': true,

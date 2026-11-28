@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
+import { AccountPage, PlatformAccounts, PlatformActivity, PublicInformation, SupportPage } from "./account-pages.jsx";
 import "./styles.css";
 import "./workspace.css";
 import {
@@ -323,7 +324,11 @@ function SignIn({ error }) {
       </main>
       <footer className="landing-footer">
         <Brand />
-        <a href="/login?mode=operations">دخول إدارة المنصة</a>
+        <div className="actions">
+          <a href="/privacy">الخصوصية</a>
+          <a href="/support">الدعم</a>
+          <a href="/login?mode=operations">دخول إدارة المنصة</a>
+        </div>
       </footer>
     </div>
   );
@@ -341,6 +346,7 @@ function AccessPage() {
   const [mode, setMode] = useState(Object.hasOwn(accessModes, requested) ? requested : "individual");
   const [google, setGoogle] = useState(false);
   const message = query.get("error");
+  const returnTo = ["account", "support"].includes(query.get("page")) ? `&page=${query.get("page")}` : "";
   const current = accessModes[mode];
   useEffect(() => {
     api("/auth/options").then((options) => setGoogle(options.google === true)).catch(() => {});
@@ -367,7 +373,7 @@ function AccessPage() {
         </fieldset>
         {message === "unavailable" && <p className="error" role="alert">خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.</p>}
         {message === "callback" && <p className="error" role="alert">تسجيل الدخول ما اكتملش. جرّب تبدأ الجلسة من جديد.</p>}
-        <a className="button access-submit" href={`/v1/auth/login?mode=${mode}`}>{current.action}</a>
+        <a className="button access-submit" href={`/v1/auth/login?mode=${mode}${returnTo}`}>{current.action}</a>
         {google && mode === "individual" && (
           <a className="button secondary access-submit access-google" href="/v1/auth/google">الدخول باستخدام Google</a>
         )}
@@ -587,8 +593,12 @@ function Review({ doc, run, onClose }) {
   );
 }
 
-function EmergencySettings({ card, entries, run }) {
+function EmergencySettings({ card, run }) {
   const [chosen, setChosen] = useState([]);
+  const [options, setOptions] = useState({ items: [], next: null });
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [choiceError, setChoiceError] = useState(false);
   const [name, setName] = useState("");
   const [consent, setConsent] = useState(false);
   const [preview, setPreview] = useState(false);
@@ -610,8 +620,26 @@ function EmergencySettings({ card, entries, run }) {
       active = false;
     };
   }, [card?.url]);
-  const eligible = entries.filter((row) => row.kind !== "LAB_RESULT");
-  const selected = eligible.filter((row) => chosen.includes(row.id));
+  async function loadChoices(q, after) {
+    setBusy(true);
+    setChoiceError(false);
+    try {
+      const result = await api(`/me/emergency/entries?${new URLSearchParams({ q, ...(after ? { after } : {}) })}`);
+      setOptions((previous) => after ? { ...result, items: [...previous.items, ...result.items] } : result);
+      setQuery(q);
+    } catch {
+      setChoiceError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => { loadChoices(""); }, []);
+  const selected = chosen;
+  const selectedIds = new Set(chosen.map((row) => row.id));
+  function choose(entry, add) {
+    setChosen((previous) => add ? [...previous, entry] : previous.filter((row) => row.id !== entry.id));
+    setConsent(false);
+  }
   function publish(rotate = false) {
     run(() =>
       api("/me/emergency", { body: { ids: selected.map((row) => row.id),
@@ -635,26 +663,31 @@ function EmergencySettings({ card, entries, run }) {
               maxLength={120}
             />
           </label>
-          {!eligible.length && (
-            <Empty>أضف حساسية أو حالة أو دواء في السجل الأول.</Empty>
-          )}
-          {eligible.map((entry) => (
+          <form className="filter-form" onSubmit={(event) => {
+            event.preventDefault();
+            loadChoices(new FormData(event.currentTarget).get("q").trim());
+          }}>
+            <label>ابحث عن بند للطوارئ <input type="search" name="q" maxLength={120} /></label>
+            <button disabled={busy}>بحث</button>
+          </form>
+          {busy && <p role="status">جاري تحميل البنود…</p>}
+          {choiceError && <p className="error" role="alert">تعذّر تحميل البنود. جرّب البحث مرة تانية.</p>}
+          {!busy && !choiceError && !options.items.length && <Empty>مفيش بنود مطابقة. غيّر البحث أو أضف بندًا في السجل.</Empty>}
+          {options.items.map((entry) => (
             <label key={entry.id} className="check">
               <input
                 type="checkbox"
-                checked={chosen.includes(entry.id)}
-                disabled={chosen.length === 20 && !chosen.includes(entry.id)}
-                onChange={(event) =>
-                  setChosen(
-                    event.target.checked
-                      ? [...chosen, entry.id]
-                      : chosen.filter((id) => id !== entry.id),
-                  )
-                }
+                checked={selectedIds.has(entry.id)}
+                disabled={chosen.length === 20 && !selectedIds.has(entry.id)}
+                onChange={(event) => choose(entry, event.target.checked)}
               />{" "}
               {label[entry.kind]} · {entry.title}
             </label>
           ))}
+          {options.next && <button className="secondary" disabled={busy} onClick={() => loadChoices(query, options.next)}>عرض بنود أقدم</button>}
+          {chosen.length > 0 && <div className="actions" aria-label="البنود المحددة">
+            {chosen.map((entry) => <button key={entry.id} className="ghost" onClick={() => choose(entry, false)} aria-label={`إزالة ${entry.title} من الملخص`}>{entry.title} ×</button>)}
+          </div>}
           <label className="check">
             <input
               type="checkbox"
@@ -685,7 +718,7 @@ function EmergencySettings({ card, entries, run }) {
                 entries: selected.map((entry) => ({
                   ...entry,
                   dose: entry.details?.dose,
-                  reviewedAt: entry.createdAt,
+                  reviewedAt: entry.editedAt ?? entry.createdAt,
                   source: entry.documentId
                     ? "DOCUMENT_REVIEW"
                     : "SELF_REPORTED",
@@ -1278,7 +1311,8 @@ function Portal() {
     requested === "company" || requested === "operations"
       ? requested
       : "individual";
-  const [page, setPage] = useState(mode === "individual" && query.get("page") === "timeline" ? "timeline" : "overview");
+  const target = query.get("page");
+  const [page, setPage] = useState(["account", "support"].includes(target) || (mode === "individual" && target === "timeline") ? target : "overview");
   const [user, setUser] = useState(undefined);
   const [entries, setEntries] = useState([]);
   const [next, setNext] = useState(null);
@@ -1469,7 +1503,17 @@ function Portal() {
       <p className="notice" role="status">
         {saving ? "جاري الحفظ…" : note}
       </p>
-      {mode !== "individual" ? (
+      {page === "account" ? (
+        <AccountPage user={user} mode={mode} api={api} run={run} saving={saving} onName={(name) => setUser((previous) => ({ ...previous, name }))} />
+      ) : page === "support" ? (
+        <SupportPage api={api} run={run} saving={saving} companyEmail={user.membership?.company?.supportEmail} />
+      ) : mode === "operations" && page === "platform-accounts" ? (
+        <PlatformAccounts api={api} run={run} saving={saving} />
+      ) : mode === "operations" && page === "platform-support" ? (
+        <SupportPage api={api} run={run} saving={saving} operator />
+      ) : mode === "operations" && page === "platform-activity" ? (
+        <PlatformActivity api={api} />
+      ) : mode !== "individual" ? (
         <Company
           mode={mode}
           run={run}
@@ -1786,7 +1830,7 @@ function Portal() {
                 title="بطاقة الطوارئ"
                 detail="تحكّم في الملخص اللي يظهر عند مسح البطاقة."
               />
-              <EmergencySettings card={card} entries={entries} run={run} />
+              <EmergencySettings card={card} run={run} />
             </>
           )}
           {page === "membership" && (
@@ -1825,6 +1869,6 @@ function Portal() {
   );
 }
 
-createRoot(document.getElementById("root")).render(
-  location.pathname === "/e" ? <EmergencyPage /> : location.pathname === "/login" ? <AccessPage /> : <Portal />,
-);
+const route = location.pathname.replace(/\/$/, "") || "/";
+const Root = { "/": Portal, "/login": AccessPage, "/e": EmergencyPage }[route];
+createRoot(document.getElementById("root")).render(Root ? <Root /> : <PublicInformation page={route} Brand={Brand} />);

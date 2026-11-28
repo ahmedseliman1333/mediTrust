@@ -30,10 +30,38 @@ model User {
   email          String         @unique
   platformRole   PlatformRole   @default(USER)
   disabledAt     DateTime?
+  displayName    String?
+  sessionsValidAfter DateTime? @db.Timestamptz(3)
   createdAt      DateTime       @default(now())
   patientProfile PatientProfile?
   memberships    Membership[]
   requests       Company[]
+  supportRequests SupportRequest[]
+}
+
+enum SupportKind {
+  HELP
+  CORRECTION
+  DELETION
+}
+
+enum SupportStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+model SupportRequest {
+  id        String        @id @default(uuid()) @db.Uuid
+  userId    String        @db.Uuid
+  user      User          @relation(fields: [userId], references: [id], onDelete: NoAction)
+  kind      SupportKind
+  message   String
+  status    SupportStatus @default(OPEN)
+  createdAt DateTime      @default(now())
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
 }
 
 model PatientProfile {

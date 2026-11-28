@@ -12,7 +12,7 @@ const session = 'medical_session';
 const transaction = 'medical_login';
 const loginLifetime = 300;
 const registrationLifetime = 900;
-type AuthIntent = 'login' | 'register' | 'google' | 'recover';
+type AuthIntent = 'login' | 'register' | 'google' | 'recover' | 'password';
 
 function key() {
   const value = process.env.WEB_SESSION_KEY;
@@ -105,9 +105,29 @@ export class BrowserAuth {
     return this.begin(request, response, 'google');
   }
 
+  @Get('password')
+  password(@Req() request: WebRequest, @Res() response: WebResponse) {
+    return this.begin(request, response, 'password');
+  }
+
+  @Get('sessions')
+  async sessions(@Res() response: WebResponse) {
+    try {
+      const url = new URL((await metadata()).authorization);
+      const suffix = '/protocol/openid-connect/auth';
+      if (!url.pathname.endsWith(suffix)) throw new Error('Unsupported account console');
+      url.pathname = url.pathname.slice(0, -suffix.length) + '/account/account-security/device-activity';
+      url.search = '';
+      url.hash = '';
+      return response.redirect(url.href);
+    } catch {
+      return response.redirect('/login?error=unavailable');
+    }
+  }
+
   private async begin(request: WebRequest, response: WebResponse, intent: AuthIntent) {
     const mode = request.query.mode;
-    const workspace = intent === 'login' && (mode === 'company' || mode === 'operations') ? mode : 'individual';
+    const workspace = (intent === 'login' || intent === 'password') && (mode === 'company' || mode === 'operations') ? mode : 'individual';
     const verifier = randomBytes(32).toString('base64url');
     const state = randomBytes(32).toString('base64url');
     let url: URL;
@@ -127,15 +147,18 @@ export class BrowserAuth {
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     })) url.searchParams.set(name, value);
     if (intent === 'google') url.searchParams.set('kc_idp_hint', 'google');
-    const stepUp = intent === 'login' && request.query.stepup === '1';
+    if (intent === 'password') url.searchParams.set('kc_action', 'UPDATE_PASSWORD');
+    const stepUp = intent === 'password' || (intent === 'login' && request.query.stepup === '1');
     if (workspace !== 'individual' || stepUp) {
       url.searchParams.set('acr_values', required('OIDC_MFA_ACR'));
       url.searchParams.set('max_age', '0');
     }
     const timeline = workspace === 'individual' && stepUp && request.query.page === 'timeline';
+    const page = intent === 'password' ? 'account' : request.query.page === 'support' ? 'support'
+      : request.query.page === 'account' ? 'account' : timeline ? 'timeline' : undefined;
     const lifetime = intent === 'register' || intent === 'recover' ? registrationLifetime : loginLifetime;
     const expiresAt = Date.now() + lifetime * 1000;
-    response.setHeader('Set-Cookie', cookieHeader(transaction, seal(JSON.stringify({ state, verifier, workspace, timeline, expiresAt }), transaction), lifetime));
+    response.setHeader('Set-Cookie', cookieHeader(transaction, seal(JSON.stringify({ state, verifier, workspace, page, timeline, expiresAt }), transaction), lifetime));
     response.redirect(url.href);
   }
 
@@ -143,7 +166,7 @@ export class BrowserAuth {
   async callback(@Req() request: WebRequest, @Res() response: WebResponse) {
     response.setHeader('Set-Cookie', cookieHeader(transaction, '', 0));
     try {
-      const { state, verifier, workspace, timeline, expiresAt } = JSON.parse(open(cookie(request, transaction) ?? '', transaction));
+      const { state, verifier, workspace, page, timeline, expiresAt } = JSON.parse(open(cookie(request, transaction) ?? '', transaction));
       const { code, state: returnedState, iss } = request.query;
       if (typeof expiresAt !== 'number' || Date.now() >= expiresAt || state !== returnedState || typeof code !== 'string' ||
           (iss !== undefined && iss !== required('OIDC_ISSUER')) || !['individual', 'company', 'operations'].includes(workspace)) throw new Error();
@@ -156,7 +179,8 @@ export class BrowserAuth {
       if (result.token_type?.toLowerCase() !== 'bearer' || typeof result.access_token !== 'string' || result.access_token.length > 2700) throw new Error();
       const expires = typeof result.expires_in === 'number' && result.expires_in > 0 ? Math.min(600, Math.floor(result.expires_in)) : 300;
       response.setHeader('Set-Cookie', [cookieHeader(transaction, '', 0), cookieHeader(session, seal(result.access_token, session), expires)]);
-      response.redirect(`/?workspace=${workspace}${workspace === 'individual' && timeline === true ? '&page=timeline' : ''}`);
+      const next = ['account', 'support', 'timeline'].includes(page) ? page : timeline === true ? 'timeline' : '';
+      response.redirect(`/?workspace=${workspace}${next ? `&page=${next}` : ''}`);
     } catch {
       if (acceptsSignInPage(request)) return response.redirect('/login?error=callback');
       throw new UnauthorizedException('Sign-in could not be completed. Start a new sign-in.');

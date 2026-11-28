@@ -33,9 +33,12 @@ class ArchiveEntryDto extends VersionDto {
   @IsBoolean() archived!: boolean;
 }
 
-class TimelineQuery {
+class EntrySearch {
   @IsOptional() @IsUUID('4') after?: string;
   @IsOptional() @Transform(trim) @IsString() @MaxLength(120) q?: string;
+}
+
+class TimelineQuery extends EntrySearch {
   @IsOptional() @IsIn(['ALLERGY', 'CONDITION', 'MEDICATION', 'LAB_RESULT']) kind?: EntryInput['kind'];
   @IsOptional() @IsIn(['1']) archived?: '1';
 }
@@ -154,6 +157,11 @@ export class MedicalController {
   @Get('emergency')
   async current(@CurrentIdentity() identity: Identity) {
     return this.emergency.current((await this.accounts.current(identity)).id);
+  }
+
+  @Get('emergency/entries')
+  async emergencyEntries(@CurrentIdentity() identity: Identity, @Query() query: EntrySearch) {
+    return this.patients.entries((await this.accounts.current(identity)).id, query.after, query.q, undefined, false, true);
   }
 
   @Post('emergency')

@@ -32,7 +32,13 @@ const actionNames = {
   "invitation.revoked": "إلغاء دعوة",
   "invitation.accepted": "قبول دعوة",
   "membership.ended": "إنهاء عضوية",
+  "company.requested": "طلب تسجيل شركة",
+  "platform.account.disabled": "إيقاف حساب",
+  "platform.account.enabled": "إعادة تفعيل حساب",
+  "support.status.changed": "تحديث حالة طلب دعم",
 };
+
+const accountNavigation = [["account", "◇", "حسابي والأمان"], ["support", "✉", "الدعم"]];
 const taskNames = {
   APPOINTMENT: "موعد",
   FOLLOW_UP: "متابعة",
@@ -49,6 +55,7 @@ const navigation = {
     ["emergency", "✚", "بطاقة الطوارئ"],
     ["membership", "◇", "عضوية الشركة"],
     ["activity", "≋", "سجل النشاط"],
+    ...accountNavigation,
   ],
   company: [
     ["overview", "◈", "نظرة عامة"],
@@ -56,8 +63,15 @@ const navigation = {
     ["invitations", "✉", "الدعوات"],
     ["settings", "⚙", "إعدادات الشركة"],
     ["membership", "▣", "طلبات التسجيل"],
+    ...accountNavigation,
   ],
-  operations: [["overview", "◈", "طلبات الشركات"]],
+  operations: [
+    ["overview", "◈", "طلبات الشركات"],
+    ["platform-accounts", "◇", "إدارة الحسابات"],
+    ["platform-support", "✉", "طلبات الدعم"],
+    ["platform-activity", "≋", "سجل المنصة"],
+    ...accountNavigation,
+  ],
 };
 
 export function WorkspaceShell({
@@ -219,7 +233,7 @@ export function Stat({ icon, tone = "mint", label, value, detail, onClick }) {
   );
 }
 
-export function Activity({ items, title = "آخر النشاط" }) {
+export function Activity({ items, title = "آخر النشاط", references = false }) {
   return (
     <section className="panel portal-panel">
       <h2>{title}</h2>
@@ -231,6 +245,7 @@ export function Activity({ items, title = "آخر النشاط" }) {
               <div>
                 <strong>{actionNames[item.action] || "نشاط مسجل"}</strong>
                 <small>{minute.format(new Date(item.createdAt))}</small>
+                {references && <small>الحساب <bdi>{item.actorId}</bdi> · المرجع <bdi>{item.resourceId}</bdi></small>}
               </div>
             </li>
           ))}

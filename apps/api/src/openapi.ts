@@ -46,6 +46,12 @@ entryEdit.required = [...entry.required, 'version'];
 const count = { type: 'integer', minimum: 0 };
 const totals = { type: 'object', additionalProperties: count };
 const eventItem = object({ id: uuid, action: string, createdAt: date });
+const supportKind = { ...string, enum: ['HELP', 'CORRECTION', 'DELETION'] };
+const supportStatus = { ...string, enum: ['OPEN', 'IN_PROGRESS', 'RESOLVED'] };
+const supportInput = { kind: supportKind, message: { ...string, minLength: 1, maxLength: 1000 } };
+const supportRequest = { id: uuid, ...supportInput, status: supportStatus, createdAt: date };
+const platformAccount = object({ id: uuid, email, displayName: { ...string, nullable: true },
+  platformRole: { ...string, enum: ['USER', 'OPERATOR'] }, disabledAt: nullableDate, createdAt: date });
 const taskKind = { ...string, enum: ['APPOINTMENT', 'FOLLOW_UP', 'DOCUMENT', 'OTHER'] };
 const taskInput = { kind: taskKind, title: { ...string, minLength: 1, maxLength: 180 }, dueAt: date };
 const task = object({ id: uuid, ...taskInput, completedAt: nullableDate });
@@ -86,6 +92,8 @@ export const openApi = {
     '/auth/google': { get: { summary: 'Begin individual sign-in using Google through Keycloak', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors } } },
     '/auth/callback': { get: { summary: 'Complete browser OIDC and set the session cookie', security: [], responses: { 302: { description: 'Redirect to the portal' }, ...errors } } },
     '/auth/logout': { post: operation('Clear the browser session', object({ signedOut: { type: 'boolean' } }), { created: true }) },
+    '/auth/password': { get: { summary: 'Re-authenticate and change the password in Keycloak', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors } } },
+    '/auth/sessions': { get: { summary: 'Open the identity provider session console', security: [], responses: { 302: { description: 'Redirect to account security' }, ...errors } } },
     '/individuals/register': { post: operation('Register a verified individual', ref('Account'), { created: true }) },
     '/me': { get: operation('Get the current individual and active membership', object({ ...account,
       membership: { ...object({ id: uuid, companyId: uuid, joinedAt: date, company: object({ name: string, ...branding }) }), nullable: true },
@@ -94,6 +102,20 @@ export const openApi = {
       get: operation('List your company requests', rows(ref('Company'))),
       post: operation('Request company registration', ref('Company'), { created: true, body: object({ name: { ...string, minLength: 2, maxLength: 120 } }) }),
     },
+    '/me/account': { post: operation('Change the portal display name', object({ displayName: string }),
+      { body: object({ displayName: { ...string, maxLength: 80 } }), created: true }) },
+    '/me/support': {
+      get: operation('List your support and data requests', rows(object(supportRequest))),
+      post: operation('Submit a support or data request for review', object(supportRequest), { body: object(supportInput), created: true }),
+    },
+    '/operations/accounts': { get: { ...operation('Find platform accounts with operator MFA', rows(platformAccount)),
+      parameters: [{ name: 'q', in: 'query', schema: { ...string, maxLength: 120 } }] } },
+    '/operations/accounts/{id}/state': { post: operation('Suspend or reactivate a user account with recent operator MFA', platformAccount,
+      { params: ['id'], body: object({ disabled: { type: 'boolean' } }), created: true }) },
+    '/operations/support': { get: operation('List requests for operators', rows(object({ ...supportRequest, user: object({ email }) }))) },
+    '/operations/support/{id}/state': { post: operation('Change request status with recent operator MFA', object(supportRequest),
+      { params: ['id'], body: object({ status: supportStatus }), created: true }) },
+    '/operations/activity': { get: operation('List administrative events', rows(object({ ...eventItem.properties, actorId: uuid, resourceId: uuid }))) },
     '/operations/company-requests': { get: operation('List company requests and companies still waiting for an administrator', rows(ref('Company'))) },
     '/operations/companies/{companyId}/activate': { post: { ...operation('Activate a company and invite its first admin', issuedInvitation, { created: true, params: ['companyId'] }),
       requestBody: { required: false, content: json({ type: 'object', properties: { delivery } }) } } },
@@ -149,6 +171,9 @@ export const openApi = {
       get: operation('Read the current printable emergency card', card),
       post: operation('Publish or rotate a consented emergency card with recent MFA', card, { created: true, body: emergencySelection }),
     },
+    '/me/emergency/entries': { get: { ...operation('Search and page through eligible private emergency choices',
+      object({ items: rows(savedEntry), next: { ...uuid, nullable: true } })),
+      parameters: [{ name: 'after', in: 'query', schema: uuid }, { name: 'q', in: 'query', schema: { ...string, maxLength: 120 } }] } },
     '/me/emergency/revoke': { post: operation('Immediately revoke the emergency link', card, { created: true }) },
     '/emergency/lookup': { post: operation('Open just the consented emergency summary', object({ summary, publishedAt: date }), {
       public: true, created: true, body: object({ token: tokenPattern }),

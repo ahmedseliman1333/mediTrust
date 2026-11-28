@@ -46,8 +46,17 @@ a {
 }
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
+}
+
+.form textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.6rem;
 }
 button,
 .button {
