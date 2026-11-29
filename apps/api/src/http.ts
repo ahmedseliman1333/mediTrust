@@ -26,17 +26,51 @@ class HttpErrors implements ExceptionFilter {
   }
 }
 
+type ErrorResponse = { status(code: number): { json(body: object): void } };
+type RateLimitResponse = ErrorResponse & { setHeader(name: string, value: string): void };
+
+function limitPerAddress(limit: number) {
+  const interval = 60_000;
+  const requests = new Map<string, number>();
+  let resetsAt = Date.now() + interval;
+  return (request: { ip?: string }, response: RateLimitResponse, next: () => void) => {
+    const now = Date.now();
+    if (now >= resetsAt) {
+      requests.clear();
+      resetsAt = now + interval;
+    }
+    const address = request.ip ?? 'local';
+    const count = requests.get(address) ?? 0;
+    if (count >= limit || (!count && requests.size >= 10_000)) {
+      response.setHeader('Retry-After', String(Math.ceil((resetsAt - now) / 1000)));
+      return response.status(429).json({ statusCode: 429, message: 'Too many requests' });
+    }
+    requests.set(address, count + 1);
+    next();
+  };
+}
+
 export async function createApp(quiet = false) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: quiet ? false : ['log', 'warn', 'error'], bodyParser: false, abortOnError: false,
   });
   if (process.env.TRUST_PROXY_HOPS === '1') app.set('trust proxy', 1);
-  app.use(helmet());
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        connectSrc: ["'self'"],
+        frameAncestors: ["'none'"],
+        frameSrc: ["'none'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+      },
+    },
+    xFrameOptions: { action: 'deny' },
+  }));
   app.use((_request: unknown, response: { setHeader(name: string, value: string): void }, next: () => void) => {
     response.setHeader('Cache-Control', 'no-store');
     next();
   });
-  app.use((request: WebRequest, response: { status(code: number): { json(body: object): void } }, next: () => void) => {
+  app.use((request: WebRequest, response: ErrorResponse, next: () => void) => {
     if (!csrfAllowed(request)) return response.status(403).json({ statusCode: 403, message: 'Request origin is not allowed' });
     next();
   });
@@ -51,18 +85,9 @@ export async function createApp(quiet = false) {
       response.sendFile(resolve(webRoot, 'index.html'));
     });
   }
-  let lookupWindow = Date.now();
-  const lookupRequests = new Map<string, number>();
-  app.use('/v1/emergency/lookup', (request: { ip?: string }, response: { status(code: number): { json(body: object): void } }, next: () => void) => {
-    if (Date.now() - lookupWindow >= 60_000) { lookupRequests.clear(); lookupWindow = Date.now(); }
-    const address = request.ip ?? 'local';
-    const count = lookupRequests.get(address) ?? 0;
-    if (count >= 45 || (!count && lookupRequests.size >= 10_000)) {
-      return response.status(429).json({ statusCode: 429, message: 'Too many requests' });
-    }
-    lookupRequests.set(address, count + 1);
-    next();
-  });
+  app.use('/v1/emergency/lookup', limitPerAddress(45));
+  const oidcRoutes = ['login', 'register', 'recover', 'google', 'password', 'sessions', 'callback'];
+  app.use(oidcRoutes.map((route) => `/v1/auth/${route}`), limitPerAddress(90));
   app.useBodyParser('json', { limit: '16kb' });
   app.useBodyParser('raw', { type: ['image/jpeg', 'image/png'], limit: maxImageBytes });
   app.setGlobalPrefix('v1');

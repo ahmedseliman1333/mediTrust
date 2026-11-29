@@ -15,6 +15,10 @@ services:
   proxy:
     image: caddy:2.11-alpine
     restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ['no-new-privileges:true']
     environment:
       PORTAL_DOMAIN: ${PORTAL_DOMAIN:?Set PORTAL_DOMAIN in .env.ec2}
       ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env.ec2}

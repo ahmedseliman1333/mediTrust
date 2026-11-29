@@ -1,17 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { required } from './db.js';
+import { readBoundedBytes } from './bounded-body.js';
+import { databaseConnectionString, required } from './db.js';
 import { PrismaClient, type DocumentKind } from './generated/prisma/client.js';
 import { detailKeys, validatedDetails, type ExtractedRow } from './patient-data.js';
 import { PrivateImages } from './storage.js';
 
 const attemptLimit = 3;
 const leaseSeconds = 120;
+const maxProviderResponseBytes = 256 * 1024;
 type Job = { id: string; kind: DocumentKind; objectKey: string; sha256: string; attempts: number };
 type Result = { rows: ExtractedRow[]; notes: string[] };
 
 export function workerDatabase() {
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: required('WORKER_DATABASE_URL'), connectionTimeoutMillis: 5000 }) });
+  return new PrismaClient({ adapter: new PrismaPg({
+    connectionString: databaseConnectionString('WORKER_DATABASE_URL'),
+    connectionTimeoutMillis: 5000,
+  }) });
 }
 
 function extractionConfiguration() {
@@ -51,8 +56,12 @@ async function openAiExtraction(model: string, apiKey: string, kind: DocumentKin
       text: { format: { type: 'json_schema', name: 'transcribed_document', strict: true, schema: shape } },
     }),
   });
-  if (!response.ok) throw new Error('Provider request failed');
-  const payload = await response.json() as { status?: string; output?: { content?: { type: string; text?: string }[] }[] };
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error('Provider request failed');
+  }
+  const body = await readBoundedBytes(response.body, maxProviderResponseBytes, 'Provider response exceeds size limit');
+  const payload = JSON.parse(body.toString('utf8')) as { status?: string; output?: { content?: { type: string; text?: string }[] }[] };
   const output = payload.output?.flatMap((item) => item.content ?? []).filter((item) => item.type === 'output_text');
   if (payload.status !== 'completed' || output?.length !== 1 || !output[0].text) throw new Error('Provider output unavailable');
   const { rows } = JSON.parse(output[0].text) as { rows?: unknown };

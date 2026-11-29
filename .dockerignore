@@ -3,8 +3,8 @@
 **/generated
 .npm-cache
 .private-uploads
-.env
-.env.*
+**/.env
+**/.env.*
 apps/mobile
 .git
 previews
@@ -14,3 +14,6 @@ infra/ec2/env/*.env
 **/*.p12
 **/*.pfx
 **/*.key
+**/*.jks
+**/*.keystore
+**/*.gguf

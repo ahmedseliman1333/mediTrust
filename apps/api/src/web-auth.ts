@@ -35,22 +35,34 @@ function open(value: string, purpose: string) {
   return Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]).toString('utf8');
 }
 
-function cookie(request: WebRequest, name: string) {
-  return request.headers.cookie?.split(';').map((item) => item.trim()).find((item) => item.startsWith(`${name}=`))?.slice(name.length + 1);
-}
-
 function webOrigin() {
   const url = new URL(required('WEB_ORIGIN'));
-  if (process.env.NODE_ENV === 'production' && url.protocol !== 'https:') throw new Error('WEB_ORIGIN must use HTTPS');
+  if (url.protocol !== 'https:' && (url.protocol !== 'http:' || process.env.NODE_ENV === 'production')) {
+    throw new Error('WEB_ORIGIN must use HTTPS in production or HTTP in development');
+  }
   return url.origin;
 }
 
+function cookies(request: WebRequest, name: string) {
+  if (!request.headers.cookie) return [];
+  const prefix = `${webOrigin().startsWith('https:') ? '__Host-' : ''}${name}=`;
+  return request.headers.cookie.split(';').map((item) => item.trim()).filter((item) => item.startsWith(prefix))
+    .map((item) => item.slice(prefix.length));
+}
+
+function cookie(request: WebRequest, name: string) {
+  const values = cookies(request, name);
+  return values.length === 1 ? values[0] : undefined;
+}
+
 function cookieHeader(name: string, value: string, age: number) {
-  return `${name}=${value}; Path=/v1; Max-Age=${age}; HttpOnly; SameSite=Lax${webOrigin().startsWith('https:') ? '; Secure' : ''}`;
+  const secure = webOrigin().startsWith('https:');
+  return `${secure ? '__Host-' : ''}${name}=${value}; Path=${secure ? '/' : '/v1'}; Max-Age=${age}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
 export function csrfAllowed(req: WebRequest) {
-  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.headers.authorization || !cookie(req, session)) return true;
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) ||
+      (!cookies(req, session).length && !cookies(req, transaction).length)) return true;
   return req.headers.origin === webOrigin() && req.headers['x-portal-request'] === '1';
 }
 
@@ -65,13 +77,20 @@ async function metadata() {
   const origin = process.env.NODE_ENV === 'development' ? process.env.OIDC_DISCOVERY_ISSUER || issuer : issuer;
   const result = await fetch(`${origin.replace(/\/$/, '')}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
   if (!result.ok) throw new ServiceUnavailableException('Identity provider unavailable');
-  const data = await result.json() as { issuer?: string; authorization_endpoint?: string; token_endpoint?: string };
-  if (data.issuer !== issuer || !data.authorization_endpoint || !data.token_endpoint) throw new ServiceUnavailableException('Invalid identity provider');
-  for (const endpoint of [data.authorization_endpoint, data.token_endpoint]) {
-    const protocol = new URL(endpoint).protocol;
-    if (protocol !== 'https:' && (protocol !== 'http:' || process.env.NODE_ENV === 'production')) throw new ServiceUnavailableException('Invalid identity endpoint');
+  const data = await result.json() as { issuer?: unknown; authorization_endpoint?: unknown; token_endpoint?: unknown;
+    authorization_response_iss_parameter_supported?: unknown };
+  if (data.issuer !== issuer || typeof data.authorization_endpoint !== 'string' || typeof data.token_endpoint !== 'string') {
+    throw new ServiceUnavailableException('Invalid identity provider');
   }
-  return { authorization: data.authorization_endpoint, token: data.token_endpoint };
+  for (const endpoint of [data.authorization_endpoint, data.token_endpoint]) {
+    const url = new URL(endpoint);
+    if (url.username || url.password || url.hash ||
+        (url.protocol !== 'https:' && (url.protocol !== 'http:' || process.env.NODE_ENV === 'production'))) {
+      throw new ServiceUnavailableException('Invalid identity endpoint');
+    }
+  }
+  return { authorization: data.authorization_endpoint, token: data.token_endpoint,
+    requireIssuer: data.authorization_response_iss_parameter_supported === true };
 }
 
 function acceptsSignInPage(request: WebRequest) {
@@ -173,7 +192,9 @@ export class BrowserAuth {
       const body = new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier,
         client_id: required('WEB_OIDC_CLIENT_ID'), redirect_uri: `${webOrigin()}/v1/auth/callback` });
       if (process.env.WEB_OIDC_CLIENT_SECRET) body.set('client_secret', process.env.WEB_OIDC_CLIENT_SECRET);
-      const exchange = await fetch((await metadata()).token, { method: 'POST', body, signal: AbortSignal.timeout(7000), redirect: 'error' });
+      const provider = await metadata();
+      if (provider.requireIssuer && iss !== required('OIDC_ISSUER')) throw new Error();
+      const exchange = await fetch(provider.token, { method: 'POST', body, signal: AbortSignal.timeout(7000), redirect: 'error' });
       if (!exchange.ok) throw new Error();
       const result = await exchange.json() as { access_token?: unknown; token_type?: string; expires_in?: number };
       if (result.token_type?.toLowerCase() !== 'bearer' || typeof result.access_token !== 'string' || result.access_token.length > 2700) throw new Error();
@@ -189,7 +210,7 @@ export class BrowserAuth {
 
   @Post('logout')
   logout(@Res({ passthrough: true }) response: WebResponse) {
-    response.setHeader('Set-Cookie', cookieHeader(session, '', 0));
+    response.setHeader('Set-Cookie', [cookieHeader(session, '', 0), cookieHeader(transaction, '', 0)]);
     return { signedOut: true };
   }
 }

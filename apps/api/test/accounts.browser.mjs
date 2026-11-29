@@ -8,7 +8,8 @@ const mail = 'http://127.0.0.1:8025';
 const email = `account-${randomBytes(6).toString('hex')}@example.test`;
 const originalPassword = randomBytes(22).toString('base64url');
 const newPassword = randomBytes(22).toString('base64url');
-const decode = (value) => value.replace(/&amp;|&#38;|&#x26;/gi, '&').replace(/&quot;|&#34;/gi, '"');
+const decode = (value) => value.replace(/&amp;|&#38;|&#x26;|&quot;|&#34;/gi,
+  (entity) => /^&(?:quot|#34);$/i.test(entity) ? '"' : '&');
 
 function browser() {
   const storage = new Map();

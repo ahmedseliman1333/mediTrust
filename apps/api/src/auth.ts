@@ -51,7 +51,10 @@ export class OidcGuard implements CanActivate {
         clockTolerance: 5,
       });
       const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
-      if (!payload.sub || payload.sub.length > 255 || payload.email_verified !== true ||
+      const { iat, auth_time: authTime } = payload;
+      if (typeof iat !== 'number' || !Number.isFinite(iat) || iat <= 0 ||
+          (authTime !== undefined && (typeof authTime !== 'number' || !Number.isFinite(authTime) || authTime <= 0 || authTime > iat + 5)) ||
+          typeof payload.sub !== 'string' || !payload.sub.trim() || payload.sub.length > 255 || payload.email_verified !== true ||
           !email || email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(email)) {
         throw new Error('Invalid identity');
       }
@@ -60,8 +63,8 @@ export class OidcGuard implements CanActivate {
         email,
         name: typeof payload.name === 'string' ? payload.name.trim().slice(0, 160) || null : null,
         mfa: payload.acr === this.mfaAcr,
-        authTime: typeof payload.auth_time === 'number' ? payload.auth_time : undefined,
-        issuedAt: payload.iat!,
+        authTime,
+        issuedAt: iat,
       };
       return true;
     } catch {
@@ -77,7 +80,8 @@ export const CurrentIdentity = createParamDecorator(
 
 export function requireMfa(identity: Identity, recent = false) {
   const now = Math.floor(Date.now() / 1000);
-  if (!identity.mfa || (recent && (!identity.authTime || identity.authTime > now + 5 || now - identity.authTime > 300))) {
+  const { authTime } = identity;
+  if (!identity.mfa || (recent && (typeof authTime !== 'number' || !Number.isFinite(authTime) || authTime > now + 5 || now - authTime > 300))) {
     throw new ForbiddenException(recent ? 'Recent MFA required' : 'MFA required');
   }
 }
