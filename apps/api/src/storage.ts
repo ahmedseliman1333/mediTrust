@@ -23,7 +23,7 @@ export function sha256(input: string | Buffer): string {
 }
 
 export async function safeImage(bytes: unknown, contentType: unknown) {
-  if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > maxImageBytes) {
+  if (!Buffer.isBuffer(bytes) || !bytes.byteLength || bytes.byteLength > maxImageBytes) {
     throw new BadRequestException('Select a JPG or PNG image up to 6 MB');
   }
   if (typeof contentType !== 'string') throw new BadRequestException('Image type is unsupported');

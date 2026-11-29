@@ -133,9 +133,10 @@ export class MedicalController {
   }
 
   @Post('documents')
-  async upload(@CurrentIdentity() identity: Identity, @Headers('content-type') type: string, @Query('kind') kind: string, @Body() body: unknown) {
+  async upload(@CurrentIdentity() identity: Identity, @Headers('content-type') type: unknown, @Query('kind') kind: string, @Body() body: unknown) {
     if (kind !== 'PRESCRIPTION' && kind !== 'LAB_REPORT') throw new BadRequestException('Invalid document kind');
-    return this.patients.upload((await this.accounts.current(identity)).id, kind, body, type?.split(';', 1)[0]);
+    if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
+    return this.patients.upload((await this.accounts.current(identity)).id, kind, body, type.split(';', 1)[0]);
   }
 
   @Get('documents/:id/image')
