@@ -96,7 +96,7 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     OIDC_AUDIENCE: 'medical-api', OIDC_JWKS_URL: `${issuer}/jwks`, OIDC_MFA_ACR: 'mfa',
     SMTP_URL: `smtp://127.0.0.1:${smtpPort}`, SMTP_FROM: 'portal@example.test',
     WEB_SESSION_KEY: '29'.repeat(32), WEB_OIDC_CLIENT_ID: 'test-web', EMERGENCY_KEY: '17'.repeat(32), PRIVATE_UPLOAD_DIR: imageDir,
-    WEB_OIDC_GOOGLE_ENABLED: 'false',
+    WEB_OIDC_GOOGLE_ENABLED: 'false', EMERGENCY_PUBLIC_ENABLED: 'true',
   });
   const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: ownerUrl }) });
   const runtime = new PrismaClient({ adapter: new PrismaPg({ connectionString: runtimeUrl }) });
@@ -364,13 +364,33 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     await api('POST', '/me/emergency', auth, 400, { ...selection, ids: [rows.find((row) => row.kind === 'LAB_RESULT').id] });
     await api('POST', '/me/emergency', adminB, 400, selection);
     const card = await api('POST', '/me/emergency', auth, 201, selection);
+    const cardUrl = new URL(card.url);
+    assert.equal(`${cardUrl.origin}${cardUrl.pathname}${cardUrl.search}`, `${origin}/e`);
+    assert.match(cardUrl.hash, /^#[\w-]{43}$/);
     const codeOf = (url) => new URL(url).hash.slice(1);
+    const landing = await fetch(cardUrl);
+    assert.equal(landing.status, 200);
+    assert.equal(landing.headers.get('cache-control'), 'no-store');
+    assert.equal(landing.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(landing.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
+    const html = await landing.text();
+    assert.match(html, /id="root"/);
+    assert.ok(!html.includes(codeOf(card.url)) && !html.includes(allergy.title));
     const publicCard = await api('POST', '/emergency/lookup', null, 201, { token: codeOf(card.url) });
     assert.deepEqual(publicCard.summary.entries.map((row) => row.kind), ['ALLERGY']);
     assert.deepEqual(Object.keys(publicCard).sort(), ['publishedAt', 'summary']);
+    const updated = { ...selection, name: 'اسم تجريبي جديد' };
+    assert.equal((await api('POST', '/me/emergency', auth, 201, updated)).url, card.url);
+    assert.equal((await api('POST', '/emergency/lookup', null, 201, { token: codeOf(card.url) })).summary.name, updated.name);
     const reprint = await api('GET', '/me/emergency', person, 200);
     assert.equal(reprint.url, card.url);
-    const rotated = await api('POST', '/me/emergency', auth, 201, { ...selection, rotate: true });
+    try {
+      process.env.EMERGENCY_PUBLIC_ENABLED = 'false';
+      await api('POST', '/emergency/lookup', null, 503, { token: codeOf(card.url) });
+    } finally {
+      process.env.EMERGENCY_PUBLIC_ENABLED = 'true';
+    }
+    const rotated = await api('POST', '/me/emergency', auth, 201, { ...updated, rotate: true });
     assert.notEqual(card.url, rotated.url);
     await api('POST', '/emergency/lookup', null, 404, { token: codeOf(card.url) });
     await api('POST', '/me/emergency/revoke', person, 201, {});
@@ -510,13 +530,16 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     assert.ok((await api('GET', '/operations/support', ops, 200)).some(({ id }) => id === request.id));
     const requestState = `/operations/support/${request.id}/state`;
     await api('POST', requestState, adminB, 403, { status: 'RESOLVED' });
+    const stale = await token(operator, { mfa: true, age: 400 });
+    await api('POST', requestState, stale, 403, { status: 'IN_PROGRESS' });
+    assert.equal((await api('POST', requestState, ops, 201, { status: 'IN_PROGRESS' })).status, 'IN_PROGRESS');
     assert.equal((await api('POST', requestState, ops, 201, { status: 'RESOLVED' })).status, 'RESOLVED');
+    await api('POST', requestState, ops, 201, { status: 'RESOLVED' });
     assert.equal((await api('GET', '/me/support', bearer, 200))[0].status, 'RESOLVED');
 
     const list = await api('GET', `/operations/accounts?${new URLSearchParams({ q: memberIdentity.email })}`, ops, 200);
     assert.deepEqual(list.map(({ id }) => id), [account.id]);
     const state = `/operations/accounts/${account.id}/state`;
-    const stale = await token(operator, { mfa: true, age: 400 });
     await api('POST', state, stale, 403, { disabled: true });
     await api('POST', state, ops, 201, { disabled: true });
     await api('GET', '/me', bearer, 403);
@@ -524,7 +547,11 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     await api('POST', '/individuals/register', bearer, 403);
     const events = await api('GET', '/operations/activity', ops, 200);
     assert.ok(events.some(({ action, resourceId }) => action === 'platform.account.disabled' && resourceId === account.id));
-    assert.ok(events.some(({ action, resourceId }) => action === 'support.status.changed' && resourceId === request.id));
+    const caseEvents = events.filter(({ action, resourceId }) => action === 'support.status.changed' && resourceId === request.id);
+    const operatorAccount = await owner.user.findUniqueOrThrow({ where: { subject: operator.subject } });
+    assert.equal(caseEvents.length, 2);
+    assert.ok(caseEvents.every(({ actorId }) => actorId === operatorAccount.id));
+    assert.ok(!JSON.stringify(caseEvents).includes(request.message));
     assert.ok(events.every(({ action }) => !action.startsWith('medical.')));
   });
 

@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { productionRealm } from '../../../infra/identity/production-realm.mjs';
+
+const settings = {
+  WEB_ORIGIN: 'https://portal.example.test/',
+  WEB_OIDC_CLIENT_SECRET: 'example-for-contract-tests-only-123',
+  IDENTITY_SMTP_HOST: 'smtp.example.test',
+  IDENTITY_SMTP_FROM: 'accounts@example.test',
+  IDENTITY_SMTP_TLS: 'implicit',
+  IDENTITY_SMTP_USER: 'fixture-user',
+  IDENTITY_SMTP_PASSWORD: 'fixture-password',
+};
+
+test('production realm retains web and mobile login contracts and uses HTTPS', () => {
+  const realm = productionRealm(settings);
+  assert.equal(realm.sslRequired, 'all');
+  assert.equal(realm.verifyEmail, true);
+  assert.equal(realm.resetPasswordAllowed, true);
+  assert.equal(realm.bruteForceProtected, true);
+  assert.equal(JSON.parse(realm.attributes['acr.loa.map'])['medical-mfa'], 2);
+  assert.ok(realm.authenticationFlows.some(({ alias, authenticationExecutions }) => alias === 'Medical OTP' &&
+    authenticationExecutions.some(({ authenticator, requirement }) => authenticator === 'auth-otp-form' && requirement === 'REQUIRED')));
+
+  const [web, mobile] = realm.clients;
+  assert.equal(web.clientId, 'medical-portal-web');
+  assert.equal(web.publicClient, false);
+  assert.equal(web.clientAuthenticatorType, 'client-secret');
+  assert.equal(web.secret, '${WEB_OIDC_CLIENT_SECRET}');
+  assert.deepEqual(web.redirectUris, ['https://portal.example.test/v1/auth/callback']);
+  assert.equal(mobile.clientId, 'medical-portal-mobile');
+  assert.equal(mobile.publicClient, true);
+  assert.equal(mobile.secret, undefined);
+  assert.deepEqual(mobile.redirectUris, ['com.medicalportal.mobile:/oauth2redirect']);
+  for (const client of realm.clients) {
+    assert.equal(client.attributes['pkce.code.challenge.method'], 'S256');
+    assert.equal(client.standardFlowEnabled, true);
+    assert.equal(client.implicitFlowEnabled, false);
+    assert.equal(client.directAccessGrantsEnabled, false);
+    assert.equal(client.protocolMappers[0].config['included.custom.audience'], 'medical-portal-api');
+  }
+  assert.ok(!JSON.stringify(realm).includes(settings.WEB_OIDC_CLIENT_SECRET));
+});
+
+test('production realm requires authenticated TLS SMTP and keeps credentials out of export', () => {
+  const { smtpServer } = productionRealm(settings);
+  assert.deepEqual(smtpServer, {
+    host: 'smtp.example.test', port: '465', from: 'accounts@example.test', fromDisplayName: 'ملفي',
+    auth: 'true', authType: 'basic', ssl: 'true', starttls: 'false',
+    user: '${IDENTITY_SMTP_USER}', password: '${IDENTITY_SMTP_PASSWORD}',
+  });
+  const starttls = productionRealm({ ...settings, IDENTITY_SMTP_TLS: 'starttls' }).smtpServer;
+  assert.equal(starttls.port, '587');
+  assert.equal(starttls.ssl, 'false');
+  assert.equal(starttls.starttls, 'true');
+  assert.throws(() => productionRealm({ ...settings, IDENTITY_SMTP_HOST: undefined }), /SMTP_HOST/);
+  assert.throws(() => productionRealm({ ...settings, IDENTITY_SMTP_PASSWORD: undefined }), /SMTP_PASSWORD/);
+  assert.throws(() => productionRealm({ ...settings, IDENTITY_SMTP_PASSWORD: 'fixture"password' }), /SMTP_PASSWORD/);
+  assert.throws(() => productionRealm({ ...settings, IDENTITY_SMTP_USER: '${nested}' }), /SMTP_USER/);
+  assert.throws(() => productionRealm({ ...settings, IDENTITY_SMTP_TLS: 'plain' }), /SMTP_TLS/);
+  assert.throws(() => productionRealm({ ...settings, WEB_OIDC_CLIENT_SECRET: '' }), /CLIENT_SECRET/);
+});
+
+test('production realm rejects a local or non-origin portal URL', () => {
+  for (const WEB_ORIGIN of ['http://portal.example.test', 'https://127.0.0.1', 'https://[::1]',
+    'https://portal.example.test/path', 'https://portal.example.test/?x=1', 'https://*.example.test']) {
+    assert.throws(() => productionRealm({ ...settings, WEB_ORIGIN }), /WEB_ORIGIN/);
+  }
+});

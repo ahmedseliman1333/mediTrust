@@ -31,6 +31,8 @@ jobs:
       - run: npm audit --audit-level=high
       - run: npm run db:migrate
       - run: npm test
+      - name: Restore an encrypted backup and verify QR revocation and patient isolation
+        run: bash infra/postgres/test-encrypted-restore.sh
       - name: Remove the disposable test database
         if: always()
         run: docker compose down --volumes

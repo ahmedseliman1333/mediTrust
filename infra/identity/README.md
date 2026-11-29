@@ -1,0 +1,19 @@
+# هوية mediTrust في الإنتاج
+
+شغّل Keycloak بطريقة `start` على استضافة مخصصة للهوية مع PostgreSQL مدعوم. اضبط `KC_HOSTNAME` على عنوان HTTPS الكامل اللي يصل له الويب والموبايل، واضبط `KC_TLS_HOSTNAME_VERIFIER=DEFAULT` للتحقق من الشهادات عند الاتصال بالبريد. اقصر واجهة الإدارة ومسارات `/admin/` و`/realms/master/` على الشبكة الإدارية. عند استخدام reverse proxy، حدّد عناوينه في `KC_PROXY_TRUSTED_ADDRESSES` واضبطه حسب طريقة إنهاء TLS. [تشغيل Keycloak في الإنتاج](https://www.keycloak.org/server/configuration-production) · [إعداد الوكيل](https://www.keycloak.org/server/reverseproxy) · [الشهادات](https://www.keycloak.org/server/keycloak-truststore)
+
+## تجهيز الـrealm أول مرة
+
+1. عيّن `WEB_ORIGIN` إلى أصل البوابة مثل `https://portal.example.com`، و`IDENTITY_SMTP_HOST` و`IDENTITY_SMTP_FROM` إلى خادم البريد والعنوان المعتمد من المزوّد. عيّن `IDENTITY_SMTP_TLS=implicit` لخادم TLS على 465 أو `IDENTITY_SMTP_TLS=starttls` لخادم STARTTLS على 587. استخدم `IDENTITY_SMTP_PORT` لو المزوّد حدد منفذ مختلف. [إرسال البريد من Keycloak](https://www.keycloak.org/docs/26.8.2/server_admin/#_email)
+2. مرّر `IDENTITY_SMTP_USER` و`IDENTITY_SMTP_PASSWORD` و`WEB_OIDC_CLIENT_SECRET` من مخزن الأسرار إلى بيئة المولّد وخدمة Keycloak. استخدم سرًا عشوائيًا مستقلًا لعميل الويب، ومرّر نفس سر العميل إلى بيئة الـAPI. المولّد يكتب مراجع المتغيرات ويترك قيم الأسرار في بيئة التشغيل. لو بيانات المزوّد فيها أحرف يعالجها مستورد Keycloak كجزء من JSON أو كمرجع متغير، اضبطها من واجهة الإدارة بعد تجهيز الـrealm. [متغيرات استيراد Keycloak](https://www.keycloak.org/server/importExport#_using_environment_variables_within_the_realm_configuration_files)
+3. شغّل الأمر من جذر المشروع واستخدم مسارًا جديدًا خارج المستودع. اركب الملف للقراءة باسم `medical-realm.json` داخل `/opt/keycloak/data/import` وتأكد إن مستخدم خدمة Keycloak يقدر يقرأه. ابدأ الاستيراد عند أول تشغيل باستخدام `--import-realm`. عند وجود realm قائم، راجع التغييرات وطبّقها على إعداداته بعد نسخه احتياطيًا. [استيراد Keycloak عند التشغيل](https://www.keycloak.org/server/importExport#_importing_a_realm_during_startup)
+
+   ```bash
+   node infra/identity/production-realm.mjs /secure/identity-import/medical-realm.json
+   ```
+
+## ربط البوابة والموبايل
+
+- في الـAPI استخدم `OIDC_ISSUER=https://identity.example.com/realms/medical`، و`OIDC_JWKS_URL` من `jwks_uri` في مستند اكتشاف OIDC على نفس المزوّد. اضبط `OIDC_AUDIENCE=medical-portal-api` و`OIDC_MFA_ACR=medical-mfa` و`WEB_OIDC_CLIENT_ID=medical-portal-web` وسر عميل الويب من مخزن الأسرار. إعداد `SMTP_URL` و`SMTP_FROM` في الـAPI يشغّل رسائل الدعوات.
+- في الموبايل استخدم نفس issuer والعميل العام `medical-portal-mobile`. عنوان الرجوع هو `com.medicalportal.mobile:/oauth2redirect`. تسجيل الويب يستخدم عنوان `/v1/auth/callback` على `WEB_ORIGIN`. العميلان يتطلبان PKCE S256. [ضبط عملاء OIDC](https://www.keycloak.org/docs/26.8.2/server_admin/#assembly-managing-clients_server_administration_guide)
+- من إعدادات البريد في Keycloak، ابعت رسالة اختبار لبريد مخصص للاختبارات. اختبر التسجيل والتأكيد والاسترجاع، ودخول شركة مع OTP، وتسجيل دخول التطبيق على تليفون فعلي قبل استخدام سجلات مرضى.

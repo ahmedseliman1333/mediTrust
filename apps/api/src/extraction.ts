@@ -37,7 +37,7 @@ function extractionConfiguration() {
   return { label: `openai:${model}`, extract: (job: Job, image: Buffer) => openAiExtraction(model, apiKey, job.kind, image) };
 }
 
-async function openAiExtraction(model: string, apiKey: string, kind: DocumentKind, image: Buffer): Promise<Result> {
+export async function openAiExtraction(model: string, apiKey: string, kind: DocumentKind, image: Buffer): Promise<Result> {
   const allowed = kind === 'PRESCRIPTION' ? ['strength', 'dose', 'frequency', 'duration'] : ['value', 'unit', 'range'];
   const nullableText = { type: ['string', 'null'] };
   const shape = { type: 'object', additionalProperties: false, required: ['rows'], properties: {
