@@ -15,6 +15,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'local_document_experiment.dart';
+import 'personal_record.dart';
 
 const apiOrigin = String.fromEnvironment('PORTAL_API_ORIGIN');
 const oidcIssuer = String.fromEnvironment('PORTAL_OIDC_ISSUER');
@@ -279,7 +280,6 @@ class _HomeState extends State<Home> {
   bool externalProcessingConsent = false;
   String? error, next, archivedNext;
   bool busy = false;
-  bool googleAvailable = false;
   int tab = 0;
 
   @override
@@ -289,24 +289,12 @@ class _HomeState extends State<Home> {
       await api.restore();
       if (api.token != null) await refresh();
     });
-    loadSignInOptions();
   }
 
   @override
   void dispose() {
     historySearch.dispose();
     super.dispose();
-  }
-
-  Future<void> loadSignInOptions() async {
-    try {
-      final options = await api.json('/auth/options');
-      if (mounted && options is Map && options['google'] == true) {
-        setState(() => googleAvailable = true);
-      }
-    } catch (_) {
-      // Sign-in options are optional when the server is unreachable.
-    }
   }
 
   Future<void> refresh() async {
@@ -685,6 +673,17 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> signIn(SignInMethod method) => run(() async {
+    if (method == SignInMethod.google) {
+      final options = await api
+          .json('/auth/options')
+          .timeout(const Duration(seconds: 8));
+      if (options is! Map || options['google'] != true) {
+        throw const RequestError(
+          503,
+          'الدخول بحساب Google لسه محتاج تفعيل على البوابة. ملف الجهاز متاح.',
+        );
+      }
+    }
     await api.login(method: method);
     await refresh();
   });
@@ -703,7 +702,6 @@ class _HomeState extends State<Home> {
           onIndividual: busy ? null : () => signIn(SignInMethod.password),
           onRegister: busy ? null : () => signIn(SignInMethod.registration),
           onRecover: busy ? null : () => openPortal('/v1/auth/recover'),
-          showGoogle: googleAvailable,
           onGoogle: busy ? null : () => signIn(SignInMethod.google),
           onCompany: busy ? null : () => openPortal('/login?mode=company'),
         ),
@@ -1204,6 +1202,17 @@ class _HomeState extends State<Home> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (defaultTargetPlatform == TargetPlatform.android)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: FilledButton.tonalIcon(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => const PersonalRecord()),
+                ),
+                icon: const Icon(Icons.folder_special_outlined),
+                label: const Text('ملفي الصحي على الجهاز'),
+              ),
+            ),
           if (busy) const LinearProgressIndicator(),
           if (error != null)
             Padding(
@@ -1243,7 +1252,6 @@ class SignInView extends StatelessWidget {
     required this.onIndividual,
     required this.onRegister,
     required this.onRecover,
-    required this.showGoogle,
     required this.onGoogle,
     required this.onCompany,
   });
@@ -1251,7 +1259,6 @@ class SignInView extends StatelessWidget {
   final VoidCallback? onIndividual;
   final VoidCallback? onRegister;
   final VoidCallback? onRecover;
-  final bool showGoogle;
   final VoidCallback? onGoogle;
   final VoidCallback? onCompany;
 
@@ -1305,11 +1312,10 @@ class SignInView extends StatelessWidget {
               icon: const Icon(Icons.person_outline),
               label: const Text('دخول الأفراد'),
             ),
-            if (showGoogle)
-              OutlinedButton(
-                onPressed: onGoogle,
-                child: const Text('الدخول باستخدام Google'),
-              ),
+            OutlinedButton(
+              onPressed: onGoogle,
+              child: const Text('الدخول باستخدام Google'),
+            ),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               children: [

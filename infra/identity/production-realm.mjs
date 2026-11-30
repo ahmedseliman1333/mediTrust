@@ -56,6 +56,19 @@ export function productionRealm(env = process.env) {
   webClient.clientAuthenticatorType = 'client-secret';
   webClient.secret = '${WEB_OIDC_CLIENT_SECRET}';
   webClient.redirectUris = [`${portal.origin}/v1/auth/callback`];
+  const { IDENTITY_GOOGLE_CLIENT_ID: googleClient, IDENTITY_GOOGLE_CLIENT_SECRET: googleSecret } = env;
+  if (googleClient || googleSecret) {
+    if (!/^[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(googleClient ?? '') || !googleSecret?.trim()) {
+      throw new Error('Set both IDENTITY_GOOGLE_CLIENT_ID and IDENTITY_GOOGLE_CLIENT_SECRET for Google sign-in');
+    }
+    checkImportValue('IDENTITY_GOOGLE_CLIENT_SECRET', googleSecret);
+    realm.identityProviders = [{
+      alias: 'google', providerId: 'google', enabled: true, hideOnLogin: true,
+      trustEmail: false, storeToken: false, firstBrokerLoginFlowAlias: 'first broker login',
+      config: { clientId: '${IDENTITY_GOOGLE_CLIENT_ID}', clientSecret: '${IDENTITY_GOOGLE_CLIENT_SECRET}',
+        defaultScope: 'openid email profile', syncMode: 'IMPORT', prompt: 'select_account' },
+    }];
+  }
   return realm;
 }
 

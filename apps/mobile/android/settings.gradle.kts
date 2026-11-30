@@ -24,3 +24,24 @@ plugins {
 }
 
 include(":app")
+
+// Isolate the pinned native package and disable diagnostics that can include patient text.
+val llama = project(":llama_flutter_android")
+val upstream = llama.projectDir
+require(upstream.parentFile.name == "llama_flutter_android-0.2.6") { "Review local inference logging before updating llama_flutter_android" }
+val wrapper = "src/main/cpp/jni_wrapper.cpp"
+val source = upstream.resolve(wrapper).readText()
+val diagnostics = Regex("(?m)^#define LOG[IE]\\(\\.\\.\\.\\) __android_log_print[^\\r\\n]*")
+val loadMarker = "    LOGI(\"Loading model: %s\", model_path);"
+require(diagnostics.findAll(source).count() == 2 && source.indexOf(loadMarker) >= 0 &&
+    source.indexOf(loadMarker) == source.lastIndexOf(loadMarker)) { "Unexpected native inference source" }
+val quietSource = source.replace(loadMarker, "    llama_log_set([](ggml_log_level, const char*, void*) {}, nullptr);")
+    .replace(diagnostics) { "#define ${it.value.substring(8, 12)}(...) ((void)0)" }
+val privateBuild = file(".gradle/private-llama-0.2.6")
+if (!privateBuild.resolve(".prepared").isFile) {
+    require(upstream.resolve("src").copyRecursively(privateBuild.resolve("src"), overwrite = true))
+    for (name in listOf("CMakeLists.txt", "build.gradle.kts")) upstream.resolve(name).copyTo(privateBuild.resolve(name), overwrite = true)
+    privateBuild.resolve(".prepared").writeText("0.2.6")
+}
+if (privateBuild.resolve(wrapper).readText() != quietSource) privateBuild.resolve(wrapper).writeText(quietSource)
+llama.projectDir = privateBuild

@@ -67,3 +67,22 @@ test('production realm rejects a local or non-origin portal URL', () => {
     assert.throws(() => productionRealm({ ...settings, WEB_ORIGIN }), /WEB_ORIGIN/);
   }
 });
+
+test('Google sign-in is opt-in and exported with credentials in the secret store', () => {
+  assert.ok(!productionRealm(settings).identityProviders?.length);
+  const google = {
+    IDENTITY_GOOGLE_CLIENT_ID: '123-fixture.apps.googleusercontent.com',
+    IDENTITY_GOOGLE_CLIENT_SECRET: 'fixture-google-secret',
+  };
+  const realm = productionRealm({ ...settings, ...google });
+  const [provider] = realm.identityProviders;
+  assert.equal(provider.providerId, 'google');
+  assert.equal(provider.hideOnLogin, true);
+  assert.equal(provider.storeToken, false);
+  assert.equal(provider.trustEmail, false);
+  assert.equal(provider.firstBrokerLoginFlowAlias, 'first broker login');
+  assert.equal(provider.config.clientId, '${IDENTITY_GOOGLE_CLIENT_ID}');
+  assert.equal(provider.config.clientSecret, '${IDENTITY_GOOGLE_CLIENT_SECRET}');
+  assert.ok(!JSON.stringify(realm).includes(google.IDENTITY_GOOGLE_CLIENT_SECRET));
+  assert.throws(() => productionRealm({ ...settings, IDENTITY_GOOGLE_CLIENT_ID: google.IDENTITY_GOOGLE_CLIENT_ID }), /GOOGLE_CLIENT_SECRET/);
+});

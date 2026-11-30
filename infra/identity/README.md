@@ -14,6 +14,8 @@
 
 ## ربط البوابة والموبايل
 
+- لتسجيل الدخول بحساب Google، سجّل عميل **Web application** في Google بعنوان التحويل `https://identity.example.com/realms/medical/broker/google/endpoint` على نطاق الهوية الفعلي. مرّر `IDENTITY_GOOGLE_CLIENT_ID` و`IDENTITY_GOOGLE_CLIENT_SECRET` للمولّد وKeycloak عند تجهيز realm جديد. للـrealm القائم أضف المزوّد بالاسم `google` من لوحة إدارة Keycloak. بعدها فعّل `WEB_OIDC_GOOGLE_ENABLED=true` في الـAPI واضبط عنوان الـissuer في بناء الموبايل. اختبر حساب Google جديد وحسابًا ببريد موجود للتحقق من ربط الحساب بإثبات ملكيته. [تسجيل عميل Google](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation) · [مزوّد Google في Keycloak](https://www.keycloak.org/docs/26.8.2/server_admin/#google)
+
 - في الـAPI استخدم `OIDC_ISSUER=https://identity.example.com/realms/medical`، و`OIDC_JWKS_URL` من `jwks_uri` في مستند اكتشاف OIDC على نفس المزوّد. اضبط `OIDC_AUDIENCE=medical-portal-api` و`OIDC_MFA_ACR=medical-mfa` و`WEB_OIDC_CLIENT_ID=medical-portal-web` وسر عميل الويب من مخزن الأسرار. إعداد `SMTP_URL` و`SMTP_FROM` في الـAPI يشغّل رسائل الدعوات.
 - في الموبايل استخدم نفس issuer والعميل العام `medical-portal-mobile`. عنوان الرجوع هو `com.medicalportal.mobile:/oauth2redirect`. تسجيل الويب يستخدم عنوان `/v1/auth/callback` على `WEB_ORIGIN`. العميلان يتطلبان PKCE S256. [ضبط عملاء OIDC](https://www.keycloak.org/docs/26.8.2/server_admin/#assembly-managing-clients_server_administration_guide)
 - من إعدادات البريد في Keycloak، ابعت رسالة اختبار لبريد مخصص للاختبارات. اختبر التسجيل والتأكيد والاسترجاع، ودخول شركة مع OTP، وتسجيل دخول التطبيق على تليفون فعلي قبل استخدام سجلات مرضى.
