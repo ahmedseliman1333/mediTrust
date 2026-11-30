@@ -4,6 +4,14 @@
 
 ## تجهيز الـrealm أول مرة
 
+### SendGrid
+
+وثّق عنوان المرسل في **Sender Authentication**. أنشئ مفتاح **Restricted Access** بصلاحية **Mail Send**، وخزّنه في بيئة مولّد الـrealm وKeycloak تحت اسم `IDENTITY_SMTP_PASSWORD`. عيّن `IDENTITY_SMTP_PROVIDER=sendgrid` و`IDENTITY_SMTP_FROM` للعنوان الموثّق. المولّد يختار `smtp.sendgrid.net` على المنفذ `587` مع STARTTLS والمستخدم `apikey`. لو الـrealm موجود، اضبط نفس القيم من **Realm settings → Email**. [إعداد SMTP في SendGrid](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/integrating-with-the-smtp-api)
+
+لدعوات الشركات، اضبط `SMTP_FROM` على نفس عنوان الإرسال الموثّق، و`SMTP_URL` على `smtps://apikey:URL_ENCODED_API_KEY@smtp.sendgrid.net:465` في بيئة الـAPI. استخدم مفتاحًا مستقلًا للدعوات بصلاحية **Mail Send**. بعد الربط اختبر رسالة التأكيد واسترجاع الباسورد ودعوة شركة على بريد اختبار تختاره.
+
+### إعدادات إنشاء الـrealm
+
 1. عيّن `WEB_ORIGIN` إلى أصل البوابة مثل `https://portal.example.com`، و`IDENTITY_SMTP_HOST` و`IDENTITY_SMTP_FROM` إلى خادم البريد والعنوان المعتمد من المزوّد. عيّن `IDENTITY_SMTP_TLS=implicit` لخادم TLS على 465 أو `IDENTITY_SMTP_TLS=starttls` لخادم STARTTLS على 587. استخدم `IDENTITY_SMTP_PORT` لو المزوّد حدد منفذ مختلف. [إرسال البريد من Keycloak](https://www.keycloak.org/docs/26.8.2/server_admin/#_email)
 2. مرّر `IDENTITY_SMTP_USER` و`IDENTITY_SMTP_PASSWORD` و`WEB_OIDC_CLIENT_SECRET` من مخزن الأسرار إلى بيئة المولّد وخدمة Keycloak. استخدم سرًا عشوائيًا مستقلًا لعميل الويب، ومرّر نفس سر العميل إلى بيئة الـAPI. المولّد يكتب مراجع المتغيرات ويترك قيم الأسرار في بيئة التشغيل. لو بيانات المزوّد فيها أحرف يعالجها مستورد Keycloak كجزء من JSON أو كمرجع متغير، اضبطها من واجهة الإدارة بعد تجهيز الـrealm. [متغيرات استيراد Keycloak](https://www.keycloak.org/server/importExport#_using_environment_variables_within_the_realm_configuration_files)
 3. شغّل الأمر من جذر المشروع واستخدم مسارًا جديدًا خارج المستودع. اركب الملف للقراءة باسم `medical-realm.json` داخل `/opt/keycloak/data/import` وتأكد إن مستخدم خدمة Keycloak يقدر يقرأه. ابدأ الاستيراد عند أول تشغيل باستخدام `--import-realm`. عند وجود realm قائم، راجع التغييرات وطبّقها على إعداداته بعد نسخه احتياطيًا. [استيراد Keycloak عند التشغيل](https://www.keycloak.org/server/importExport#_importing_a_realm_during_startup)

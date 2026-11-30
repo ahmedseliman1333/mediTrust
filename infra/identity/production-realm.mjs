@@ -22,7 +22,12 @@ export function productionRealm(env = process.env) {
     throw new Error('Set WEB_ORIGIN to the deployed HTTPS portal origin');
   }
 
-  const { IDENTITY_SMTP_HOST: smtpHost, IDENTITY_SMTP_FROM: sender, IDENTITY_SMTP_TLS: tls } = env;
+  const provider = env.IDENTITY_SMTP_PROVIDER || 'custom';
+  if (provider !== 'custom' && provider !== 'sendgrid') throw new Error('Unknown IDENTITY_SMTP_PROVIDER');
+  const sendgrid = provider === 'sendgrid';
+  const smtpHost = sendgrid ? 'smtp.sendgrid.net' : env.IDENTITY_SMTP_HOST;
+  const sender = env.IDENTITY_SMTP_FROM;
+  const tls = sendgrid ? 'starttls' : env.IDENTITY_SMTP_TLS;
   if (!dnsName.test(smtpHost ?? '') || /\.localhost$/i.test(smtpHost) ||
       !/^[^\s<>@]+@[^\s<>@]+$/.test(sender ?? '') || sender.includes('${')) {
     throw new Error('Set IDENTITY_SMTP_HOST and IDENTITY_SMTP_FROM to the SMTP provider hostname and verified sender');
@@ -30,17 +35,17 @@ export function productionRealm(env = process.env) {
   if (tls !== 'implicit' && tls !== 'starttls') {
     throw new Error('Set IDENTITY_SMTP_TLS to implicit or starttls');
   }
-  const port = env.IDENTITY_SMTP_PORT || (tls === 'implicit' ? '465' : '587');
+  const port = sendgrid ? '587' : env.IDENTITY_SMTP_PORT || (tls === 'implicit' ? '465' : '587');
   if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65_535) {
     throw new Error('Set IDENTITY_SMTP_PORT to the provider TLS port');
   }
-  if (!env.IDENTITY_SMTP_USER?.trim() || !env.IDENTITY_SMTP_PASSWORD?.trim()) {
-    throw new Error('Inject IDENTITY_SMTP_USER and IDENTITY_SMTP_PASSWORD from the secret store');
-  }
+  if (!env.IDENTITY_SMTP_PASSWORD?.trim()) throw new Error('Inject IDENTITY_SMTP_PASSWORD from the secret store');
+  if (!sendgrid && !env.IDENTITY_SMTP_USER?.trim()) throw new Error('Inject IDENTITY_SMTP_USER from the secret store');
+  if (sendgrid && /\s/.test(env.IDENTITY_SMTP_PASSWORD)) throw new Error('The SendGrid API key must be on one line without whitespace');
   if ((env.WEB_OIDC_CLIENT_SECRET?.trim().length ?? 0) < 32) {
     throw new Error('Inject a strong WEB_OIDC_CLIENT_SECRET from the secret store');
   }
-  for (const name of ['IDENTITY_SMTP_USER', 'IDENTITY_SMTP_PASSWORD', 'WEB_OIDC_CLIENT_SECRET']) {
+  for (const name of ['IDENTITY_SMTP_PASSWORD', 'WEB_OIDC_CLIENT_SECRET', ...(!sendgrid ? ['IDENTITY_SMTP_USER'] : [])]) {
     checkImportValue(name, env[name]);
   }
 
@@ -50,7 +55,7 @@ export function productionRealm(env = process.env) {
   realm.smtpServer = {
     host: smtpHost, port, from: sender, fromDisplayName: realm.displayName,
     auth: 'true', authType: 'basic', ssl: String(tls === 'implicit'), starttls: String(tls === 'starttls'),
-    user: '${IDENTITY_SMTP_USER}', password: '${IDENTITY_SMTP_PASSWORD}',
+    user: sendgrid ? 'apikey' : '${IDENTITY_SMTP_USER}', password: '${IDENTITY_SMTP_PASSWORD}',
   };
   webClient.publicClient = false;
   webClient.clientAuthenticatorType = 'client-secret';

@@ -68,6 +68,19 @@ test('production realm rejects a local or non-origin portal URL', () => {
   }
 });
 
+test('SendGrid settings enforce authenticated STARTTLS and keep the key out of the realm file', () => {
+  const sendgrid = { ...settings, IDENTITY_SMTP_PROVIDER: 'sendgrid', IDENTITY_SMTP_PASSWORD: 'SG.fixture.not-a-live-credential',
+    IDENTITY_SMTP_HOST: 'ignored.example.test', IDENTITY_SMTP_PORT: '25', IDENTITY_SMTP_USER: undefined };
+  const { smtpServer } = productionRealm(sendgrid);
+  assert.deepEqual(smtpServer, {
+    host: 'smtp.sendgrid.net', port: '587', from: settings.IDENTITY_SMTP_FROM, fromDisplayName: 'ملفي',
+    auth: 'true', authType: 'basic', ssl: 'false', starttls: 'true',
+    user: 'apikey', password: '${IDENTITY_SMTP_PASSWORD}',
+  });
+  assert.ok(!JSON.stringify(smtpServer).includes(sendgrid.IDENTITY_SMTP_PASSWORD));
+  assert.throws(() => productionRealm({ ...sendgrid, IDENTITY_SMTP_PASSWORD: 'fixture\nkey' }), /SendGrid API key/);
+});
+
 test('Google sign-in is opt-in and exported with credentials in the secret store', () => {
   assert.ok(!productionRealm(settings).identityProviders?.length);
   const google = {
