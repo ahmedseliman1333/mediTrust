@@ -101,7 +101,8 @@ function acceptsSignInPage(request: WebRequest) {
 export class BrowserAuth {
   @Get('options')
   options() {
-    return { google: process.env.WEB_OIDC_GOOGLE_ENABLED === 'true' };
+    const selfService = process.env.IDENTITY_SMTP_PROVIDER !== 'disabled';
+    return { google: selfService && process.env.WEB_OIDC_GOOGLE_ENABLED === 'true', selfService };
   }
 
   @Get('login')
@@ -151,7 +152,12 @@ export class BrowserAuth {
     const state = randomBytes(32).toString('base64url');
     let url: URL;
     try {
-      if (intent === 'google' && !this.options().google) throw new Error('Google sign-in is disabled');
+      const options = this.options();
+      if (intent === 'google' && !options.google) throw new Error('Google sign-in is disabled');
+      if ((intent === 'register' || intent === 'recover') && !options.selfService) {
+        if (acceptsSignInPage(request)) return response.redirect('/login?error=managed');
+        throw new Error('Self-service accounts are disabled');
+      }
       url = new URL((await metadata()).authorization);
       if (intent === 'recover') {
         if (!url.pathname.endsWith('/protocol/openid-connect/auth')) throw new Error('Unsupported recovery endpoint');

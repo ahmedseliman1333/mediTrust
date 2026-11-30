@@ -673,15 +673,21 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> signIn(SignInMethod method) => run(() async {
-    if (method == SignInMethod.google) {
+    if (method == SignInMethod.google || method == SignInMethod.registration) {
       final options = await api
           .json('/auth/options')
           .timeout(const Duration(seconds: 8));
-      if (options is! Map || options['google'] != true) {
+      if (method == SignInMethod.google &&
+          (options is! Map || options['google'] != true)) {
         throw const RequestError(
           503,
           'الدخول بحساب Google لسه محتاج تفعيل على البوابة. ملف الجهاز متاح.',
         );
+      }
+      if (method == SignInMethod.registration &&
+          options is Map &&
+          options['selfService'] == false) {
+        throw const RequestError(503, 'تواصل مع الإدارة لإنشاء حساب.');
       }
     }
     await api.login(method: method);

@@ -81,6 +81,18 @@ test('SendGrid settings enforce authenticated STARTTLS and keep the key out of t
   assert.throws(() => productionRealm({ ...sendgrid, IDENTITY_SMTP_PASSWORD: 'fixture\nkey' }), /SendGrid API key/);
 });
 
+test('Resend uses implicit TLS without including the mail key in the realm export', () => {
+  const resend = { ...settings, IDENTITY_SMTP_PROVIDER: 'resend', IDENTITY_SMTP_PASSWORD: 're_fixture',
+    IDENTITY_SMTP_USER: undefined, IDENTITY_SMTP_TLS: 'plain', IDENTITY_SMTP_PORT: '25' };
+  const { smtpServer } = productionRealm(resend);
+  assert.deepEqual(smtpServer, {
+    host: 'smtp.resend.com', port: '465', from: settings.IDENTITY_SMTP_FROM, fromDisplayName: 'ملفي',
+    auth: 'true', authType: 'basic', ssl: 'true', starttls: 'false',
+    user: 'resend', password: '${IDENTITY_SMTP_PASSWORD}',
+  });
+  assert.ok(!JSON.stringify(smtpServer).includes(resend.IDENTITY_SMTP_PASSWORD));
+});
+
 test('Google sign-in is opt-in and exported with credentials in the secret store', () => {
   assert.ok(!productionRealm(settings).identityProviders?.length);
   const google = {
@@ -98,4 +110,20 @@ test('Google sign-in is opt-in and exported with credentials in the secret store
   assert.equal(provider.config.clientSecret, '${IDENTITY_GOOGLE_CLIENT_SECRET}');
   assert.ok(!JSON.stringify(realm).includes(google.IDENTITY_GOOGLE_CLIENT_SECRET));
   assert.throws(() => productionRealm({ ...settings, IDENTITY_GOOGLE_CLIENT_ID: google.IDENTITY_GOOGLE_CLIENT_ID }), /GOOGLE_CLIENT_SECRET/);
+});
+
+test('managed accounts can use Keycloak without SMTP and retain verified email', () => {
+  const env = {
+    WEB_ORIGIN: settings.WEB_ORIGIN,
+    WEB_OIDC_CLIENT_SECRET: settings.WEB_OIDC_CLIENT_SECRET,
+    IDENTITY_SMTP_PROVIDER: 'disabled',
+  };
+  const realm = productionRealm(env);
+  assert.equal(realm.registrationAllowed, false);
+  assert.equal(realm.resetPasswordAllowed, false);
+  assert.equal(realm.verifyEmail, true);
+  assert.equal(realm.smtpServer, undefined);
+  assert.equal(realm.identityProviders?.length ?? 0, 0);
+  assert.throws(() => productionRealm({ ...env, IDENTITY_GOOGLE_CLIENT_ID: '123-fixture.apps.googleusercontent.com',
+    IDENTITY_GOOGLE_CLIENT_SECRET: 'fixture-google-secret' }), /requires an identity SMTP provider/);
 });

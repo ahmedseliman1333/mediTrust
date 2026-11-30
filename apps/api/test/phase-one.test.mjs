@@ -230,6 +230,26 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     }
   });
 
+  await context.test('managed accounts hide and block self-service while password sign-in stays available', async () => {
+    process.env.IDENTITY_SMTP_PROVIDER = 'disabled';
+    process.env.WEB_OIDC_GOOGLE_ENABLED = 'true';
+    try {
+      assert.deepEqual(await api('GET', '/auth/options', null, 200), { google: false, selfService: false });
+      for (const path of ['register', 'recover']) {
+        const url = `${base}/auth/${path}`;
+        const response = await fetch(url, { redirect: 'manual', headers: { Accept: 'text/html' } });
+        assert.equal(response.status, 302);
+        assert.equal(response.headers.get('location'), '/login?error=managed');
+        assert.deepEqual(response.headers.getSetCookie(), []);
+        assert.equal((await fetch(url, { redirect: 'manual' })).status, 503);
+      }
+      assert.equal((await fetch(`${base}/auth/login`, { redirect: 'manual' })).status, 302);
+    } finally {
+      delete process.env.IDENTITY_SMTP_PROVIDER;
+      process.env.WEB_OIDC_GOOGLE_ENABLED = 'false';
+    }
+  });
+
   let companyA;
   let companyB;
 

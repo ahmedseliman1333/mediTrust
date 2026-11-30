@@ -136,5 +136,5 @@ test('OIDC entry points share a request budget and the API denies framing', asyn
   assert.ok(Number(throttled.headers.get('retry-after')) >= 1);
   assert.deepEqual(await throttled.json(), { statusCode: 429, message: 'Too many requests' });
   const options = await fetch(`${origin}/v1/auth/options`);
-  assert.deepEqual(await options.json(), { google: false });
+  assert.deepEqual(await options.json(), { google: false, selfService: true });
 });

@@ -344,12 +344,12 @@ function AccessPage() {
   const query = new URLSearchParams(location.search);
   const requested = query.get("mode");
   const [mode, setMode] = useState(Object.hasOwn(accessModes, requested) ? requested : "individual");
-  const [google, setGoogle] = useState(false);
+  const [signInOptions, setSignInOptions] = useState(null);
   const message = query.get("error");
   const returnTo = ["account", "support"].includes(query.get("page")) ? `&page=${query.get("page")}` : "";
   const current = accessModes[mode];
   useEffect(() => {
-    api("/auth/options").then((options) => setGoogle(options.google === true)).catch(() => {});
+    api("/auth/options").then(setSignInOptions).catch(() => {});
   }, []);
   return (
     <main className="access-layout">
@@ -374,14 +374,17 @@ function AccessPage() {
         {message === "unavailable" && <p className="error" role="alert">خدمة تسجيل الدخول غير متاحة حاليًا. حاول مرة أخرى.</p>}
         {message === "callback" && <p className="error" role="alert">تسجيل الدخول ما اكتملش. جرّب تبدأ الجلسة من جديد.</p>}
         <a className="button access-submit" href={`/v1/auth/login?mode=${mode}${returnTo}`}>{current.action}</a>
-        {google && mode === "individual" && (
+        {signInOptions?.google === true && mode === "individual" && (
           <a className="button secondary access-submit access-google" href="/v1/auth/google">الدخول باستخدام Google</a>
         )}
-        {mode !== "operations" && (
+        {mode !== "operations" && signInOptions && signInOptions.selfService !== false && (
           <div className="access-links">
             <a className="quiet" href="/v1/auth/register">إنشاء حساب</a>
             <a className="quiet" href="/v1/auth/recover">نسيت كلمة المرور؟</a>
           </div>
+        )}
+        {(signInOptions?.selfService === false || message === "managed") && (
+          <p className="access-hint">تواصل مع الإدارة لإنشاء حساب أو إعادة تعيين كلمة المرور.</p>
         )}
         {mode !== "individual" && <p className="access-hint">جهّز رمز التحقق بخطوتين للدخول.</p>}
       </section>
