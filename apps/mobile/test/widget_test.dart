@@ -4,6 +4,50 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:medical_portal/main.dart';
 
 void main() {
+  test(
+    'upload requires advertised processing and consent for external calls',
+    () {
+      final available = documentProcessingOptions({
+        'providers': ['manual', 'local', 'openai', 'unknown'],
+      });
+
+      String? uploadPath(
+        DocumentProcessing mode, {
+        bool consent = false,
+        Set<DocumentProcessing>? options,
+      }) => documentUploadPath(
+        kind: 'LAB_REPORT',
+        available: options ?? available,
+        mode: mode,
+        externalConsent: consent,
+      );
+
+      expect(available, {
+        DocumentProcessing.manual,
+        DocumentProcessing.local,
+        DocumentProcessing.openai,
+      });
+      expect(uploadPath(DocumentProcessing.manual, options: const {}), isNull);
+      expect(uploadPath(DocumentProcessing.claude, consent: true), isNull);
+      expect(uploadPath(DocumentProcessing.openai), isNull);
+      expect(
+        uploadPath(DocumentProcessing.openai, consent: true),
+        '/me/documents?kind=LAB_REPORT&provider=openai&consent=1',
+      );
+      expect(
+        uploadPath(DocumentProcessing.local, consent: true),
+        '/me/documents?kind=LAB_REPORT&provider=local',
+      );
+      expect(documentProcessingOptions(null), isEmpty);
+      expect(
+        documentProcessingOptions({
+          'providers': ['openai'],
+        }),
+        isEmpty,
+      );
+    },
+  );
+
   testWidgets('signed out experience is RTL', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     await tester.pumpWidget(const MedicalPortal());

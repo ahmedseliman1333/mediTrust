@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { Db } from './db.js';
 import { Prisma, type DocumentKind, type EntryKind, type TaskKind } from './generated/prisma/client.js';
+import type { OcrSelection } from './ocr-policy.js';
 import { PrivateImages, safeImage, sha256 } from './storage.js';
 
 export const detailKeys = ['strength', 'dose', 'frequency', 'duration', 'value', 'unit', 'range', 'note'] as const;
@@ -12,7 +13,8 @@ export type EntryInput = { kind: EntryKind; title: string; details?: unknown; oc
 
 const entrySelect = { id: true, kind: true, title: true, details: true, occurredOn: true, createdAt: true,
   documentId: true, editedAt: true, archivedAt: true, version: true } as const;
-const docSelect = { id: true, kind: true, status: true, createdAt: true, version: true, draft: true, provider: true } as const;
+const docSelect = { id: true, kind: true, status: true, createdAt: true, version: true, draft: true, provider: true,
+  requestedProvider: true } as const;
 const taskSelect = { id: true, kind: true, title: true, dueAt: true, completedAt: true } as const;
 const activityActions = ['medical.entry.created', 'medical.entry.edited', 'medical.entry.archived', 'medical.entry.restored',
   'medical.timeline.exported', 'medical.document.created', 'medical.document.approved',
@@ -184,15 +186,20 @@ export class PatientData {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50 }));
   }
 
-  async upload(userId: string, kind: DocumentKind, bytes: unknown, contentType: string) {
+  async upload(userId: string, kind: DocumentKind, bytes: unknown, contentType: string, selection: OcrSelection) {
     const normalized = await safeImage(bytes, contentType);
     const digest = sha256(normalized);
     const objectKey = await this.scoped(userId, async (_tx, patientId) => `${patientId}/${kind}/${digest}.jpg`);
     await this.storage.save(objectKey, normalized);
     return this.scoped(userId, async (tx, patientId) => {
-      const inserted = await tx.$executeRaw`INSERT INTO "Document" (id, "patientId", kind, "objectKey", sha256)
-        VALUES (${randomUUID()}::uuid, ${patientId}::uuid, ${kind}::"DocumentKind", ${objectKey}, ${digest}) ON CONFLICT DO NOTHING`;
+      const inserted = await tx.$executeRaw`INSERT INTO "Document"
+        (id, "patientId", kind, "objectKey", sha256, "requestedProvider", "externalConsentAt")
+        VALUES (${randomUUID()}::uuid, ${patientId}::uuid, ${kind}::"DocumentKind", ${objectKey}, ${digest},
+          ${selection.provider}::"OcrProvider", ${selection.externalConsentAt}) ON CONFLICT DO NOTHING`;
       const doc = await tx.document.findUniqueOrThrow({ where: { patientId_kind_sha256: { patientId, kind, sha256: digest } }, select: docSelect });
+      if (!inserted && selection.explicit && (doc.requestedProvider ?? 'manual') !== selection.provider) {
+        throw new ConflictException('This image is already registered with a different processing provider');
+      }
       if (inserted) await patientAudit(tx, userId, doc.id, 'medical.document.created');
       return doc;
     });

@@ -9,8 +9,9 @@ import {
 } from 'class-validator';
 import { Accounts, CurrentIdentity, OidcGuard, requireMfa, type Identity } from './auth.js';
 import { Emergency } from './emergency.js';
+import { availableOcrProviders, selectOcrProvider } from './ocr-policy.js';
 import { PatientData, type EntryInput } from './patient-data.js';
-import type { TaskKind } from './generated/prisma/client.js';
+import type { DocumentKind, TaskKind } from './generated/prisma/client.js';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
 
@@ -56,6 +57,12 @@ class TaskStateDto {
 class ApprovalDto extends VersionDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(16) @ValidateNested({ each: true }) @Type(() => EntryDto)
   rows!: EntryDto[];
+}
+
+class DocumentUploadQuery {
+  @IsIn(['PRESCRIPTION', 'LAB_REPORT']) kind!: DocumentKind;
+  @IsOptional() @IsString() provider?: string;
+  @IsOptional() @Equals('1') consent?: '1';
 }
 
 class PublishDto {
@@ -132,11 +139,18 @@ export class MedicalController {
     return this.patients.listDocuments((await this.accounts.current(identity)).id);
   }
 
+  @Get('documents/processing-options')
+  async processingOptions(@CurrentIdentity() identity: Identity) {
+    await this.accounts.current(identity);
+    return { providers: availableOcrProviders() };
+  }
+
   @Post('documents')
-  async upload(@CurrentIdentity() identity: Identity, @Headers('content-type') type: unknown, @Query('kind') kind: string, @Body() body: unknown) {
-    if (kind !== 'PRESCRIPTION' && kind !== 'LAB_REPORT') throw new BadRequestException('Invalid document kind');
+  async upload(@CurrentIdentity() identity: Identity, @Headers('content-type') type: unknown,
+    @Query() query: DocumentUploadQuery, @Body() body: unknown) {
     if (typeof type !== 'string') throw new BadRequestException('Image type is unsupported');
-    return this.patients.upload((await this.accounts.current(identity)).id, kind, body, type.split(';', 1)[0]);
+    const user = await this.accounts.current(identity);
+    return this.patients.upload(user.id, query.kind, body, type.split(';', 1)[0], selectOcrProvider(query.provider, query.consent));
   }
 
   @Get('documents/:id/image')

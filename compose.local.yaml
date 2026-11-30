@@ -35,6 +35,9 @@ services:
       WEB_SESSION_KEY: ${WEB_SESSION_KEY:-}
       EMERGENCY_KEY: ${EMERGENCY_KEY:-}
       EMERGENCY_PUBLIC_ENABLED: ${EMERGENCY_PUBLIC_ENABLED:-true}
+      OCR_PROVIDER: ${OCR_PROVIDER:-mock}
+      OCR_AVAILABLE_PROVIDERS: ${OCR_AVAILABLE_PROVIDERS:-}
+      OCR_EXTERNAL_APPROVED: ${OCR_EXTERNAL_APPROVED:-false}
       PRIVATE_UPLOAD_DIR: /portal/uploads
       SMTP_URL: smtp://mailpit:1025
       SMTP_FROM: ${SMTP_FROM:-medical-portal@example.test}
@@ -62,8 +65,17 @@ services:
       NODE_ENV: development
       WORKER_DATABASE_URL: postgresql://medical_worker:medical_worker_dev@postgres:5432/medical_portal
       PRIVATE_UPLOAD_DIR: /portal/uploads
-      OCR_PROVIDER: mock
+      OCR_PROVIDER: ${OCR_PROVIDER:-mock}
+      OCR_AVAILABLE_PROVIDERS: ${OCR_AVAILABLE_PROVIDERS:-}
+      OCR_EXTERNAL_APPROVED: ${OCR_EXTERNAL_APPROVED:-false}
       OCR_MOCK_FIXTURE_SHA256: ${OCR_MOCK_FIXTURE_SHA256:-}
+      OLLAMA_OCR_URL: ${OLLAMA_OCR_URL:-}
+      OLLAMA_OCR_MODEL: ${OLLAMA_OCR_MODEL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_OCR_MODEL: ${OPENAI_OCR_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_OCR_MODEL: ${CLAUDE_OCR_MODEL:-}
+      ANTHROPIC_WORKSPACE_ID: ${ANTHROPIC_WORKSPACE_ID:-}
     volumes:
       - local-uploads:/portal/uploads:ro
     depends_on:

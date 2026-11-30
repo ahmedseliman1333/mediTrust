@@ -590,4 +590,41 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     assert.deepEqual((await api('GET', search, outsider, 200)).items, []);
     await api('GET', `${path}?after=${page.next}`, outsider, 404);
   });
+
+  await context.test('document processing records the owner choice and external consent once', async (subtest) => {
+    const settings = ['OCR_AVAILABLE_PROVIDERS', 'OCR_EXTERNAL_APPROVED'];
+    const previous = settings.map((name) => process.env[name]);
+    subtest.after(() => settings.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name];
+      else process.env[name] = previous[index];
+    }));
+    process.env.OCR_AVAILABLE_PROVIDERS = 'local,openai,claude';
+    process.env.OCR_EXTERNAL_APPROVED = 'false';
+    const options = '/me/documents/processing-options';
+    await api('GET', options, null, 401);
+    assert.deepEqual(await api('GET', options, person, 200), { providers: ['manual', 'local'] });
+
+    const image = await sharp({ create: { width: 32, height: 24, channels: 3, background: '#343b52' } }).png().toBuffer();
+    async function upload(query, status) {
+      const response = await fetch(`${base}/me/documents?kind=PRESCRIPTION&${query}`, { method: 'POST',
+        headers: { authorization: `Bearer ${person}`, 'content-type': 'image/png' }, body: image });
+      const body = await response.json();
+      assert.equal(response.status, status, JSON.stringify(body));
+      return body;
+    }
+    await upload('provider=openai&consent=1', 400);
+    process.env.OCR_EXTERNAL_APPROVED = 'true';
+    assert.deepEqual(await api('GET', options, person, 200), { providers: ['manual', 'local', 'openai', 'claude'] });
+    await upload('provider=claude', 400);
+    await upload('provider=local&endpoint=http%3A%2F%2Follama', 400);
+    const document = await upload('provider=claude&consent=1', 201);
+    assert.equal(document.requestedProvider, 'claude');
+    assert.equal(document.status, 'QUEUED');
+    assert.equal(document.provider, null);
+    const stored = await owner.document.findUniqueOrThrow({ where: { id: document.id } });
+    assert.ok(stored.externalConsentAt instanceof Date);
+    assert.equal((await upload('provider=claude&consent=1', 201)).id, document.id);
+    await upload('provider=local', 409);
+    assert.equal((await owner.document.findUniqueOrThrow({ where: { id: document.id } })).externalConsentAt.getTime(), stored.externalConsentAt.getTime());
+  });
 });

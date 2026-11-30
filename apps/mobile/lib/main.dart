@@ -88,6 +88,47 @@ class RequestError implements Exception {
 
 enum SignInMethod { password, registration, google }
 
+enum DocumentProcessing {
+  manual('إدخال يدوي بعد الرفع'),
+  local('موديل محلي على خادم البوابة'),
+  openai('OpenAI'),
+  claude('Claude');
+
+  const DocumentProcessing(this.label);
+
+  final String label;
+
+  bool get external => this == openai || this == claude;
+}
+
+Set<DocumentProcessing> documentProcessingOptions(Object? data) {
+  final providers = data is Map ? data['providers'] : null;
+  if (providers is! List || !providers.contains('manual')) return const {};
+  return {
+    for (final mode in DocumentProcessing.values)
+      if (providers.contains(mode.name)) mode,
+  };
+}
+
+String? documentUploadPath({
+  required String kind,
+  required Set<DocumentProcessing> available,
+  required DocumentProcessing mode,
+  required bool externalConsent,
+}) {
+  if (!available.contains(mode) || (mode.external && !externalConsent)) {
+    return null;
+  }
+  return Uri(
+    path: '/me/documents',
+    queryParameters: {
+      'kind': kind,
+      'provider': mode.name,
+      if (mode.external) 'consent': '1',
+    },
+  ).toString();
+}
+
 class PortalApi {
   static const storage = FlutterSecureStorage();
   static const auth = FlutterAppAuth();
@@ -233,6 +274,9 @@ class _HomeState extends State<Home> {
   String timelineQuery = '', timelineKind = 'all', searchKind = 'all';
   Uint8List? pendingImage;
   String uploadKind = 'PRESCRIPTION';
+  Set<DocumentProcessing> availableProcessing = const {};
+  DocumentProcessing uploadProcessing = DocumentProcessing.manual;
+  bool externalProcessingConsent = false;
   String? error, next, archivedNext;
   bool busy = false;
   bool googleAvailable = false;
@@ -266,15 +310,17 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> refresh() async {
+    final session = api.token;
     final current = await api.account();
     final result = await Future.wait([
       api.json(timelinePath()),
       api.json('/me/documents'),
       api.json('/me/emergency'),
       api.json('/me/tasks'),
+      loadDocumentProcessingOptions(),
       if (showArchived) api.json(timelinePath(archived: true)),
     ]);
-    if (!mounted) return;
+    if (!mounted || api.token != session) return;
     setState(() {
       account = current;
       entries = result[0]['items'] as List;
@@ -283,12 +329,36 @@ class _HomeState extends State<Home> {
       card = result[2] as Map<String, dynamic>;
       openTasks = result[3]['open'] as List;
       completedTasks = result[3]['completed'] as List;
-      if (result.length > 4) {
-        archivedEntries = result[4]['items'] as List;
-        archivedNext = result[4]['next'] as String?;
+      availableProcessing = result[4] as Set<DocumentProcessing>;
+      if (!availableProcessing.contains(uploadProcessing)) {
+        uploadProcessing = DocumentProcessing.manual;
+        externalProcessingConsent = false;
+      }
+      if (result.length > 5) {
+        archivedEntries = result[5]['items'] as List;
+        archivedNext = result[5]['next'] as String?;
       }
     });
   }
+
+  Future<Set<DocumentProcessing>> loadDocumentProcessingOptions() async {
+    try {
+      return documentProcessingOptions(
+        await api
+            .json('/me/documents/processing-options')
+            .timeout(const Duration(seconds: 5)),
+      );
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  String? get currentUploadPath => documentUploadPath(
+    kind: uploadKind,
+    available: availableProcessing,
+    mode: uploadProcessing,
+    externalConsent: externalProcessingConsent,
+  );
 
   void clear() {
     account = null;
@@ -310,6 +380,10 @@ class _HomeState extends State<Home> {
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     pendingImage = null;
+    uploadKind = 'PRESCRIPTION';
+    availableProcessing = const {};
+    uploadProcessing = DocumentProcessing.manual;
+    externalProcessingConsent = false;
     next = null;
     tab = 0;
   }
@@ -355,24 +429,32 @@ class _HomeState extends State<Home> {
       throw const RequestError(400, 'الصورة أكبر من 6 ميجابايت.');
     }
     final bytes = await file.readAsBytes();
-    if (mounted) setState(() => pendingImage = bytes);
+    if (mounted) {
+      setState(() {
+        pendingImage = bytes;
+        externalProcessingConsent = false;
+      });
+    }
   }
 
   Future<void> upload() async {
     final bytes = pendingImage;
-    if (bytes == null || bytes.length < 8) return;
+    final path = currentUploadPath;
+    if (bytes == null || bytes.length < 8 || path == null) return;
     final isPng =
         bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71;
     final isJpeg = bytes[0] == 255 && bytes[1] == 216;
     if (!isPng && !isJpeg) {
       throw const RequestError(400, 'اختَر صورة JPG أو PNG.');
     }
-    await api.send(
-      '/me/documents?kind=$uploadKind',
-      body: bytes,
-      type: isPng ? 'image/png' : 'image/jpeg',
-    );
-    if (mounted) setState(() => pendingImage = null);
+    await api.send(path, body: bytes, type: isPng ? 'image/png' : 'image/jpeg');
+    if (mounted) {
+      setState(() {
+        pendingImage = null;
+        uploadProcessing = DocumentProcessing.manual;
+        externalProcessingConsent = false;
+      });
+    }
     await refresh();
   }
 
@@ -655,8 +737,53 @@ class _HomeState extends State<Home> {
             ],
             onChanged: busy
                 ? null
-                : (value) => setState(() => uploadKind = value!),
+                : (value) => setState(() {
+                    uploadKind = value!;
+                    externalProcessingConsent = false;
+                  }),
           ),
+          if (availableProcessing.isEmpty) ...[
+            const Text('رفع المستند متوقف لحد ما البوابة تأكّد طرق المعالجة.'),
+            TextButton(
+              onPressed: busy ? null : () => run(refresh),
+              child: const Text('أعد تحميل طرق المعالجة'),
+            ),
+          ] else ...[
+            DropdownButtonFormField<DocumentProcessing>(
+              key: ValueKey(uploadProcessing),
+              initialValue: uploadProcessing,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'طريقة المعالجة'),
+              items: [
+                for (final mode in availableProcessing)
+                  DropdownMenuItem(value: mode, child: Text(mode.label)),
+              ],
+              onChanged: busy
+                  ? null
+                  : (mode) => setState(() {
+                      uploadProcessing = mode!;
+                      externalProcessingConsent = false;
+                    }),
+            ),
+            if (uploadProcessing == DocumentProcessing.local)
+              const Text(
+                'الصورة تتعالج على خادم البوابة من غير إرسالها لمزوّد خارجي. '
+                'الرفع يحتاج اتصال بالبوابة.',
+              ),
+            if (uploadProcessing.external)
+              CheckboxListTile(
+                value: externalProcessingConsent,
+                onChanged: busy || pendingImage == null
+                    ? null
+                    : (checked) => setState(
+                        () => externalProcessingConsent = checked ?? false,
+                      ),
+                title: Text(
+                  'أوافق على إرسال الصورة دي إلى ${uploadProcessing.label} لقراءتها.',
+                ),
+                contentPadding: EdgeInsets.zero,
+              ),
+          ],
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -674,7 +801,8 @@ class _HomeState extends State<Home> {
                 child: const Text('المعرض'),
               ),
               FilledButton(
-                onPressed: busy || pendingImage == null
+                onPressed:
+                    busy || pendingImage == null || currentUploadPath == null
                     ? null
                     : () => run(upload),
                 child: const Text('رفع الصورة'),

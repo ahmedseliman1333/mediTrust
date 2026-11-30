@@ -116,6 +116,14 @@ enum DocumentStatus {
   FAILED
 }
 
+enum OcrProvider {
+  manual
+  mock
+  local
+  openai
+  claude
+}
+
 model MedicalEntry {
   id          String         @id @default(uuid()) @db.Uuid
   patientId   String         @db.Uuid
@@ -150,6 +158,8 @@ model Document {
   leaseUntil  DateTime?
   draft       Json?
   provider    String?
+  requestedProvider OcrProvider?
+  externalConsentAt DateTime?    @db.Timestamptz(3)
   version     Int            @default(0)
   entries     MedicalEntry[]
 

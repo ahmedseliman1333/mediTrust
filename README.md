@@ -62,9 +62,12 @@ docker compose --env-file .env.login-local -f compose.yaml -f compose.local.yaml
 
 ## الاستخراج ومراجعة المسودة
 
-- `OCR_PROVIDER=mock` للتطوير. لو قيمة `OCR_MOCK_FIXTURE_SHA256` مطابقة لصورة الاختبار بعد المعالجة، تُضاف نتائج مُصطنعة للمسودة. الصور الأخرى تظهر للمراجعة اليدوية من غير قيم مخمّنة.
-- `OCR_PROVIDER=manual` يحوّل الصور المعالجة إلى مراجعة يدوية. يمكن استخدامه مع بيانات حقيقية بعد اعتماد باقي المنظومة.
-- `OCR_PROVIDER=openai` يستخدم Responses API القادر على قراءة الصور. يتطلب `OPENAI_API_KEY` في بيئة العامل فقط، و`OPENAI_OCR_MODEL` مطابقًا لموديل Vision يدعم Structured Outputs، و`OCR_EXTERNAL_APPROVED=true`. فعّل وضع المزوّد على صور مُصطنعة أثناء الاختبار. استخدام بيانات حقيقية مرتبط بموافقة العميل على المعالجة الخارجية وسياسة الاحتفاظ.
+يختار صاحب الملف طريقة القراءة وقت رفع كل صورة. **المراجعة اليدوية** هي الاختيار الافتراضي، وطرق الذكاء الاصطناعي بتتفعّل من إعداد الخادم. إرسال الصورة إلى OpenAI أو Claude يحتاج موافقة الفرد. طريقة القراءة محفوظة مع المستند، وإذا فشلت تفضل الصورة خاصة ولا تنتقل إلى مزوّد آخر.
+
+- اضبط `OCR_AVAILABLE_PROVIDERS` بنفس القائمة في الـAPI والعامل، مثل `local,openai,claude`. للمزوّد الخارجي فعّل `OCR_EXTERNAL_APPROVED=true` في البيئتين بعد اعتماد المعالجة وسياسة الاحتفاظ. تخزّن مفاتيح المزوّدين في بيئة العامل فقط.
+- `local` يستخدم Vision على Ollama خاص من شبكة العامل عبر `OLLAMA_OCR_URL` الذي ينتهي بـ`/api/chat` و`OLLAMA_OCR_MODEL`. فعّل `OLLAMA_NO_CLOUD=1` وتأكد إن `/api/status` يبيّن إن السحابة متوقفة وإن تسجيل الطلبات `OLLAMA_DEBUG_LOG_REQUESTS` معطّل. في تشغيل Node على نفس الجهاز استخدم `http://127.0.0.1:11434/api/chat`، وفي الحاويات استخدم اسم `ollama` على شبكة داخلية مخصصة. اختيار القراءة المحلية في الويب والتطبيق يظل محتاج اتصال بالبوابة. [تشغيل Ollama محليًا](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
+- `openai` يستخدم Responses API مع `OPENAI_API_KEY` و`OPENAI_OCR_MODEL`. `claude` يستخدم Messages API مع `ANTHROPIC_API_KEY` و`CLAUDE_OCR_MODEL`، و`ANTHROPIC_WORKSPACE_ID` عند احتياج المفتاح لتحديد مساحة. اختر موديلًا يدعم الصور واختبر عينات مُصطنعة مع كل مزوّد قبل التفعيل. [OpenAI Vision](https://developers.openai.com/api/docs/guides/images-vision) · [Claude Vision](https://platform.claude.com/docs/en/build-with-claude/vision)
+- `OCR_PROVIDER=mock` للتطوير. لو قيمة `OCR_MOCK_FIXTURE_SHA256` مطابقة لصورة الاختبار بعد المعالجة، تُضاف نتائج مُصطنعة للمسودة. تجربة الهاتف بدون اتصال تستخدم عينات مدمجة وموديل Qwen النصي بعد قراءة الصورة على الجهاز. [تجربة Android](apps/mobile/README.md#تجربة-قراءة-المستند-على-android)
 
 لكل مريض تاريخ صحي مرتبط بحسابه ويظل متاحًا له عند تغيير الشركة. بعد قراءة المستند تظهر النتيجة كمسودة في «المستندات». يقارن صاحب الملف القيم والوحدات بالصورة ويصحّحها، ثم يختار «اعتماد في السجل». تُحفظ البنود في التاريخ الصحي لصاحب المستند مع مرجع الصورة، وإعادة إرسال الاعتماد نفسه لا تكرر البنود. الـworker يستخدم PostgreSQL لتنسيق مهام المعالجة وإعادة المحاولة بحد أقصى ثلاث مرات.
 

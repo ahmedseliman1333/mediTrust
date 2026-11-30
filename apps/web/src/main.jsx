@@ -1304,6 +1304,107 @@ function InviteForm({ run }) {
   );
 }
 
+const processingNames = {
+  manual: "مراجعة يدوية",
+  local: "موديل محلي على خادم البوابة",
+  openai: "OpenAI (ChatGPT)",
+  claude: "Claude (Anthropic)",
+};
+
+function DocumentUpload({ run, saving }) {
+  const [available, setAvailable] = useState([]);
+  const [provider, setProvider] = useState("manual");
+  const [consent, setConsent] = useState(false);
+  const [optionsError, setOptionsError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const external = provider === "openai" || provider === "claude";
+
+  useEffect(() => {
+    let active = true;
+    api("/me/documents/processing-options")
+      .then(({ providers }) => {
+        if (!Array.isArray(providers) || !providers.includes("manual")) {
+          throw new Error("تعذّر تحميل طرق قراءة المستند.");
+        }
+        if (active) setAvailable(Object.keys(processingNames).filter((choice) => providers.includes(choice)));
+      })
+      .catch((error) => { if (active) setOptionsError(error); });
+    return () => { active = false; };
+  }, [attempt]);
+
+  const canUpload = available.includes(provider) && (!external || consent);
+  return (
+    <section className="panel">
+      <h2>رفع مستند</h2>
+      <form className="form" onSubmit={(event) => {
+        event.preventDefault();
+        if (!canUpload) return;
+        const form = event.currentTarget;
+        const values = new FormData(form);
+        const file = values.get("image");
+        const query = new URLSearchParams({ kind: values.get("kind"), provider });
+        if (external) query.set("consent", "1");
+        run(async () => {
+          try {
+            await api(`/me/documents?${query}`, { body: file, type: file.type });
+          } catch (error) {
+            if (error.status === 409) {
+              throw new Error("الصورة دي مرفوعة بطريقة قراءة تانية. افتحها من قائمة المستندات.");
+            }
+            throw error;
+          }
+          form.reset();
+          setProvider("manual");
+          setConsent(false);
+        });
+      }}>
+        <label>
+          نوع المستند
+          <select name="kind" onChange={() => setConsent(false)}>
+            <option value="PRESCRIPTION">روشتة</option>
+            <option value="LAB_REPORT">تحليل</option>
+          </select>
+        </label>
+        <label>
+          طريقة قراءة المستند
+          <select value={provider} disabled={!available.length || saving} onChange={(event) => {
+            setProvider(event.target.value);
+            setConsent(false);
+          }}>
+            {Object.entries(processingNames).map(([choice, name]) => (
+              <option key={choice} value={choice} disabled={!available.includes(choice)}>
+                {name}{available.length > 0 && !available.includes(choice) ? " · غير مفعّل" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        {provider === "local" && <small>الصورة تُقرأ على خادم البوابة من غير إرسالها لمزوّد خارجي.</small>}
+        {external && (
+          <label className="check">
+            <input type="checkbox" checked={consent} required onChange={(event) => setConsent(event.target.checked)} />
+            أوافق على إرسال الصورة دي إلى {processingNames[provider]} لقراءة المستند.
+          </label>
+        )}
+        {optionsError && (
+          <>
+            <ErrorText error={optionsError} />
+            <button type="button" className="secondary" onClick={() => {
+              setOptionsError(null);
+              setAttempt((value) => value + 1);
+            }}>أعد تحميل طرق القراءة</button>
+          </>
+        )}
+        <label className="upload-label">
+          صورة واضحة للورقة
+          <input name="image" required type="file" accept="image/jpeg,image/png" onChange={() => setConsent(false)} />
+          <small>JPG أو PNG · لحد 6 ميجابايت</small>
+        </label>
+        <button disabled={saving || !canUpload}>رفع المستند</button>
+      </form>
+    </section>
+  );
+}
+
 function Portal() {
   const query = new URLSearchParams(location.search);
   const requested = query.get("workspace");
@@ -1754,7 +1855,7 @@ function Portal() {
                       <div className="record" key={doc.id}>
                         <div>
                           <strong>{label[doc.kind]}</strong>
-                          <small>{day(doc.createdAt)}</small>
+                          <small>{day(doc.createdAt)}{Object.hasOwn(processingNames, doc.requestedProvider) ? ` · ${processingNames[doc.requestedProvider]}` : ""}</small>
                         </div>
                         <div className="actions">
                           <span
@@ -1783,44 +1884,7 @@ function Portal() {
                       </div>
                     ))}
                   </section>
-                  <section className="panel">
-                    <h2>رفع مستند</h2>
-                    <form
-                      className="form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        const form = event.currentTarget;
-                        const values = new FormData(form);
-                        const file = values.get("image");
-                        run(async () => {
-                          await api(
-                            `/me/documents?kind=${values.get("kind")}`,
-                            { body: file, type: file.type },
-                          );
-                          form.reset();
-                        });
-                      }}
-                    >
-                      <label>
-                        نوع المستند
-                        <select name="kind">
-                          <option value="PRESCRIPTION">روشتة</option>
-                          <option value="LAB_REPORT">تحليل</option>
-                        </select>
-                      </label>
-                      <label className="upload-label">
-                        صورة واضحة للورقة
-                        <input
-                          name="image"
-                          required
-                          type="file"
-                          accept="image/jpeg,image/png"
-                        />
-                        <small>JPG أو PNG · لحد 6 ميجابايت</small>
-                      </label>
-                      <button disabled={saving}>رفع للقراءة</button>
-                    </form>
-                  </section>
+                  <DocumentUpload run={run} saving={saving} />
                 </div>
               </>
             ))}

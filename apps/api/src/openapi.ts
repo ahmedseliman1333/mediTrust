@@ -61,8 +61,10 @@ const brandedCompany = object({ id: uuid, name: string, ...branding });
 const summary = object({ name: { ...string, nullable: true }, entries: rows(object({ kind: string, title: string,
   dose: { ...string, nullable: true }, reviewedAt: date, source: string })) });
 const card = { type: 'object', required: ['active'], properties: { active: { type: 'boolean' }, url: { ...string, format: 'uri' }, summary, publishedAt: date } };
+const processingProvider = { ...string, enum: ['manual', 'local', 'openai', 'claude'] };
 const document = object({ id: uuid, kind: { ...string, enum: ['PRESCRIPTION', 'LAB_REPORT'] }, status: string, version, createdAt: date,
-  draft: { type: 'object', nullable: true }, provider: { ...string, nullable: true } });
+  draft: { type: 'object', nullable: true }, provider: { ...string, nullable: true },
+  requestedProvider: { ...string, enum: [...processingProvider.enum, 'mock', null], nullable: true } });
 const emergencySelection = object({ ids: { ...rows(uuid), minItems: 1, maxItems: 20, uniqueItems: true }, versions: { ...rows(version), maxItems: 20 }, name: { ...string, maxLength: 120 },
   consent: { type: 'boolean', enum: [true] }, rotate: { type: 'boolean' } });
 emergencySelection.required = ['ids', 'consent'];
@@ -154,10 +156,15 @@ export const openApi = {
     '/me/tasks/{id}/state': { post: operation('Complete or reopen a private follow-up', task, {
       params: ['id'], body: object({ completed: { type: 'boolean' } }), created: true,
     }) },
+    '/me/documents/processing-options': { get: operation('List the processing options enabled for private uploads',
+      object({ providers: rows(processingProvider) })) },
     '/me/documents': {
       get: operation('List private documents and extraction drafts', rows(document)),
       post: { ...operation('Upload a prescription or lab image', document, { created: true }),
-        parameters: [{ name: 'kind', in: 'query', required: true, schema: { ...string, enum: ['PRESCRIPTION', 'LAB_REPORT'] } }],
+        parameters: [{ name: 'kind', in: 'query', required: true, schema: { ...string, enum: ['PRESCRIPTION', 'LAB_REPORT'] } },
+          { name: 'provider', in: 'query', schema: processingProvider },
+          { name: 'consent', in: 'query', description: 'Required when provider is OpenAI or Claude. Authorizes external processing of this image.',
+            schema: { ...string, enum: ['1'] } }],
         requestBody: { required: true, content: { 'image/jpeg': { schema: { ...string, format: 'binary' } }, 'image/png': { schema: { ...string, format: 'binary' } } } } },
     },
     '/me/documents/{id}/image': { get: { ...operation('Read a verified private source image', string, { params: ['id'] }), responses: {
