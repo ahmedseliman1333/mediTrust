@@ -188,6 +188,33 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     await api('GET', '/doctor/patients', doctorToken, 403);
     await api('POST', `${doctorPath}/state`, ops, 201, { enabled: true });
     assert.deepEqual(await api('GET', '/doctor/patients', doctorToken, 200), []);
+    const clinicalIdentity = identity('doctor-patient');
+    const clinicalToken = await token(clinicalIdentity);
+    const clinical = await api('POST', '/individuals/register', clinicalToken, 201);
+    const clinicalPath = `/doctor/patients/${clinical.patientId}`;
+    const clinicalAssignment = `${doctorPath}/patients/${clinical.patientId}/state`;
+    const document = await owner.document.create({ data: { patientId: clinical.patientId, kind: 'PRESCRIPTION',
+      status: 'REVIEW', objectKey: `fixture-${tag}-approve`, sha256: 'a'.repeat(64) } });
+    const reject = await owner.document.create({ data: { patientId: clinical.patientId, kind: 'LAB_REPORT',
+      status: 'REVIEW', objectKey: `fixture-${tag}-reject`, sha256: 'b'.repeat(64) } });
+    await api('GET', `${clinicalPath}/documents`, doctorToken, 404);
+    await api('POST', clinicalAssignment, ops, 201, { active: true });
+    assert.equal((await api('GET', `${clinicalPath}/documents`, doctorToken, 200)).length, 2);
+    await api('GET', `/doctor/patients/${unrelated.patientId}/documents`, doctorToken, 404);
+    await api('POST', `${clinicalPath}/documents/${document.id}/approve`, outsider, 403, { version: 0, rows: [{ kind: 'MEDICATION', title: 'Synthetic medicine' }] });
+    assert.equal((await api('POST', `${clinicalPath}/documents/${document.id}/approve`, doctorToken, 201,
+      { version: 0, rows: [{ kind: 'MEDICATION', title: 'Synthetic medicine' }] })).status, 'APPROVED');
+    assert.equal((await api('POST', `${clinicalPath}/documents/${reject.id}/reject`, doctorToken, 201, { version: 0 })).status, 'REJECTED');
+    await api('POST', `${clinicalPath}/messages`, doctorToken, 201, { message: 'Synthetic doctor reply' });
+    assert.equal((await api('GET', '/me/doctor-messages', clinicalToken, 200))[0].message, 'Synthetic doctor reply');
+    assert.deepEqual(await api('GET', '/me/doctor-messages', outsider, 200), []);
+    await api('POST', clinicalAssignment, ops, 201, { active: false });
+    await api('POST', `${clinicalPath}/messages`, doctorToken, 404, { message: 'Denied' });
+    const request = await api('POST', '/me/support', clinicalToken, 201, { kind: 'HELP', message: 'Synthetic request' });
+    await api('POST', `/operations/support/${request.id}/messages`, doctorToken, 403, { message: 'Denied' });
+    await api('POST', `/operations/support/${request.id}/messages`, ops, 201, { message: 'Synthetic support reply' });
+    assert.equal((await api('GET', `/me/support/${request.id}/messages`, clinicalToken, 200))[0].message, 'Synthetic support reply');
+    await api('GET', `/me/support/${request.id}/messages`, outsider, 404);
   });
 
   await context.test('browser sign-in uses PKCE, verifies state, and enforces CSRF', async () => {

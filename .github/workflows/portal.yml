@@ -37,10 +37,13 @@ jobs:
         run: |
           set -euo pipefail
           migration=apps/api/prisma/migrations/202612010001_doctor_assignments
+          messaging=apps/api/prisma/migrations/202612010002_doctor_messaging
           database() { docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal "$@"; }
+          database < "$messaging/rollback.sql"
           database < "$migration/rollback.sql"
           test "$(database -Atc 'SELECT count(*) FROM pg_tables WHERE schemaname = '\''public'\'' AND tablename IN ('\''DoctorProfile'\'', '\''DoctorAssignment'\'')')" = 0
           database < "$migration/migration.sql"
+          database < "$messaging/migration.sql"
           test "$(database -Atc 'SELECT count(*) FROM pg_tables WHERE schemaname = '\''public'\'' AND tablename IN ('\''DoctorProfile'\'', '\''DoctorAssignment'\'')')" = 2
       - name: Remove the disposable test database
         if: always()

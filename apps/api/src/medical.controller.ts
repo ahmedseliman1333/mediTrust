@@ -22,7 +22,7 @@ class EntryDto implements EntryInput {
   @IsOptional() @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) occurredOn?: string;
 }
 
-class VersionDto {
+export class VersionDto {
   @IsInt() @Min(0) version!: number;
 }
 
@@ -54,7 +54,7 @@ class TaskStateDto {
   @IsBoolean() completed!: boolean;
 }
 
-class ApprovalDto extends VersionDto {
+export class ApprovalDto extends VersionDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(16) @ValidateNested({ each: true }) @Type(() => EntryDto)
   rows!: EntryDto[];
 }
