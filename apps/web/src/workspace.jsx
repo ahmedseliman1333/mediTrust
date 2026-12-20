@@ -55,6 +55,7 @@ const navigation = {
     ["emergency", "✚", "بطاقة الطوارئ"],
     ["membership", "◇", "عضوية الشركة"],
     ["activity", "≋", "سجل النشاط"],
+    ["notifications", "≋", "الإشعارات"],
     ...accountNavigation,
   ],
   company: [

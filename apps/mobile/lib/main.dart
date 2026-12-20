@@ -16,6 +16,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'local_document_experiment.dart';
 import 'personal_record.dart';
+import 'notifications.dart';
 
 const apiOrigin = String.fromEnvironment('PORTAL_API_ORIGIN');
 const oidcIssuer = String.fromEnvironment('PORTAL_OIDC_ISSUER');
@@ -134,6 +135,7 @@ class PortalApi {
   static const storage = FlutterSecureStorage();
   static const auth = FlutterAppAuth();
   String? token;
+  final push = PushNotifications();
 
   Uri uri(String path) {
     final origin = Uri.tryParse(apiOrigin);
@@ -180,17 +182,28 @@ class PortalApi {
       token = await storage.read(key: 'medical_access');
 
   Future<void> logout() async {
-    token = null;
-    await storage.delete(key: 'medical_access');
+    try {
+      await push.unregister((id) async {
+        await send('/me/devices/$id', method: 'DELETE');
+      });
+    } catch (_) {
+      // Local sign-out remains available if the device is offline.
+    } finally {
+      token = null;
+      await storage.delete(key: 'medical_access');
+    }
   }
 
   Future<http.Response> send(
     String path, {
     Object? body,
     String type = 'application/json',
+    String? method,
   }) async {
-    final request = http.Request(body == null ? 'GET' : 'POST', uri(path))
-      ..followRedirects = false;
+    final request = http.Request(
+      method ?? (body == null ? 'GET' : 'POST'),
+      uri(path),
+    )..followRedirects = false;
     if (token case final access?) {
       request.headers['Authorization'] = 'Bearer $access';
     }
@@ -288,13 +301,191 @@ class _HomeState extends State<Home> {
     run(() async {
       await api.restore();
       if (api.token != null) await refresh();
+      if (pushConfigured) {
+        try {
+          final initial = await api.push.initialize(
+            (id) => run(() => openNotification(id)),
+          );
+          if (api.token != null) {
+            await api.push.sync(registerDevice);
+            if (initial != null) await openNotification(initial);
+          }
+        } catch (_) {
+          if (mounted) {
+            setState(
+              () => error = 'تعذّر تفعيل الإشعارات. راجع إعداد Firebase.',
+            );
+          }
+        }
+      }
     });
   }
 
   @override
   void dispose() {
+    api.push.dispose();
     historySearch.dispose();
     super.dispose();
+  }
+
+  Future<void> registerDevice(Map<String, String> device) async {
+    if (api.token != null) await api.json('/me/devices', body: device);
+  }
+
+  Future<void> openNotification(String id) async {
+    if (account == null || !mounted) return;
+    final event = await api.json('/me/notifications/$id') as Map;
+    final kind = event['type'];
+    final resource = event['resourceId'];
+    await api.json('/me/notifications/$id/read', body: {});
+    if (!mounted) return;
+    if (kind == 'document_approved' || kind == 'document_rejected') {
+      final response = await api.send('/me/documents/$resource/image');
+      if (!mounted) return;
+      setState(() => tab = 1);
+      await showDialog<void>(
+        context: context,
+        builder: (_) => Dialog(
+          child: InteractiveViewer(child: Image.memory(response.bodyBytes)),
+        ),
+      );
+    } else if (kind == 'appointment_reminder') {
+      setState(() => tab = 4);
+    } else if (kind == 'doctor_reply') {
+      final messages = await api.json('/me/doctor-messages') as List;
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('رد الطبيب'),
+          content: SingleChildScrollView(
+            child: Text(
+              messages
+                  .where((row) => row['id'] == resource)
+                  .map((row) => row['message'])
+                  .join('\n'),
+            ),
+          ),
+        ),
+      );
+    } else if (kind == 'support_reply') {
+      final messages = await api.json('/me/support/$resource/messages') as List;
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('ردود الدعم'),
+          content: SingleChildScrollView(
+            child: Text(messages.map((row) => row['message']).join('\n')),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> notificationSettings() async {
+    final preferences = await api.json('/me/notification-preferences') as List;
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('الإشعارات'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (pushConfigured)
+                  FilledButton(
+                    onPressed: () async {
+                      try {
+                        await api.push.enable(registerDevice);
+                        if (dialog.mounted) Navigator.pop(dialog);
+                      } catch (_) {
+                        if (dialog.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('تعذّر تفعيل الإشعارات'),
+                            ),
+                          );
+                        }
+                      }
+                    },
+                    child: const Text('تفعيل الإشعارات على الجهاز'),
+                  ),
+                for (final preference in preferences)
+                  SwitchListTile(
+                    title: Text(notificationPreferenceTitles[preference['type']] ?? ''),
+                    value: preference['enabled'] == true,
+                    onChanged: (enabled) async {
+                      try {
+                        await api.json(
+                          '/me/notification-preferences',
+                          body: {
+                            'type': preference['type'],
+                            'enabled': enabled,
+                          },
+                        );
+                        if (dialog.mounted) {
+                          setDialogState(() => preference['enabled'] = enabled);
+                        }
+                      } catch (_) {
+                        if (dialog.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('تعذّر حفظ التفضيل')),
+                          );
+                        }
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> notificationInbox() async {
+    final rows = await api.json('/me/notifications') as List;
+    if (!mounted) return;
+    final id = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('الإشعارات'),
+        content: rows.isEmpty
+            ? const Text('لا توجد تحديثات حتى الآن.')
+            : SizedBox(
+                width: 360,
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final row in rows)
+                      ListTile(
+                        title: Text(notificationTitles[row['type']] ?? 'تحديث'),
+                        subtitle: Text(
+                          row['readAt'] == null ? 'جديد' : 'تمت القراءة',
+                        ),
+                        onTap: () => Navigator.pop(dialog, row['id'] as String),
+                      ),
+                  ],
+                ),
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
+    if (id != null) await openNotification(id);
   }
 
   Future<void> refresh() async {
@@ -692,6 +883,7 @@ class _HomeState extends State<Home> {
     }
     await api.login(method: method);
     await refresh();
+    if (pushConfigured) await api.push.sync(registerDevice);
   });
 
   Future<void> openPortal(String path) => run(() async {
@@ -1145,7 +1337,11 @@ class _HomeState extends State<Home> {
                 tooltip: 'الحساب والدعم',
                 enabled: !busy,
                 onSelected: (page) {
-                  if (page == 'activity') {
+                  if (page == 'notifications') {
+                    run(notificationInbox);
+                  } else if (page == 'notification-settings') {
+                    run(notificationSettings);
+                  } else if (page == 'activity') {
                     openActivity();
                   } else if (page == 'account') {
                     openPortal('/login?page=account');
@@ -1154,6 +1350,14 @@ class _HomeState extends State<Home> {
                   }
                 },
                 itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'notifications',
+                    child: Text('الإشعارات'),
+                  ),
+                  PopupMenuItem(
+                    value: 'notification-settings',
+                    child: Text('تفضيلات الإشعارات'),
+                  ),
                   PopupMenuItem(value: 'activity', child: Text('سجل النشاط')),
                   PopupMenuItem(value: 'account', child: Text('حسابي والأمان')),
                   PopupMenuItem(value: 'support', child: Text('الدعم')),

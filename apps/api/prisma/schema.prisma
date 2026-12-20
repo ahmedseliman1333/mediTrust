@@ -38,6 +38,72 @@ model User {
   requests       Company[]
   supportRequests SupportRequest[]
   doctorProfile DoctorProfile?
+  deviceTokens DeviceToken[]
+  notificationPreferences NotificationPreference[]
+  notifications Notification[]
+}
+
+model DeviceToken {
+  id             String @id @default(uuid()) @db.Uuid
+  userId         String @db.Uuid
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  installationId String @unique @db.Uuid
+  token          String @unique
+  platform       String
+  lastSeen       DateTime @default(now()) @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  deliveries     NotificationDelivery[]
+
+  @@index([userId])
+}
+
+model NotificationPreference {
+  userId  String @db.Uuid
+  user    User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type    String
+  enabled Boolean @default(true)
+
+  @@id([userId, type])
+}
+
+model Notification {
+  id          String @id @default(uuid()) @db.Uuid
+  userId      String @db.Uuid
+  user        User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type        String
+  resourceId  String @db.Uuid
+  eventKey    String @unique
+  availableAt DateTime @db.Timestamptz(3)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  readAt      DateTime? @db.Timestamptz(3)
+  canceledAt  DateTime? @db.Timestamptz(3)
+  outbox      NotificationOutbox?
+  deliveries  NotificationDelivery[]
+
+  @@index([userId, availableAt])
+}
+
+model NotificationOutbox {
+  notificationId String @id @db.Uuid
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  dispatchedAt DateTime? @db.Timestamptz(3)
+}
+
+model NotificationDelivery {
+  notificationId String @db.Uuid
+  deviceId       String @db.Uuid
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  device         DeviceToken @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  attempts       Int @default(0)
+  nextAttemptAt  DateTime @default(now()) @db.Timestamptz(3)
+  leaseId        String? @db.Uuid
+  leaseUntil     DateTime? @db.Timestamptz(3)
+  sentAt         DateTime? @db.Timestamptz(3)
+  failedAt       DateTime? @db.Timestamptz(3)
+  fcmMessageId   String?
+
+  @@id([notificationId, deviceId])
+  @@index([nextAttemptAt, leaseUntil])
 }
 
 enum SupportKind {

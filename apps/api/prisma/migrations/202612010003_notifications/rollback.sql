@@ -1,0 +1,14 @@
+BEGIN;
+DROP TRIGGER purge_disabled_devices ON "User";
+DROP TRIGGER notification_task ON "PersonalTask";
+DROP TRIGGER notification_support_message ON "SupportMessage";
+DROP TRIGGER notification_doctor_message ON "DoctorMessage";
+DROP TRIGGER notification_document ON "Document";
+DROP FUNCTION public.purge_disabled_devices();
+DROP FUNCTION public.notification_task_event();
+DROP FUNCTION public.notification_support_event();
+DROP FUNCTION public.notification_doctor_event();
+DROP FUNCTION public.notification_document_event();
+DROP FUNCTION public.enqueue_patient_notification(uuid,text,uuid,text,timestamptz);
+DROP TABLE "NotificationDelivery", "NotificationOutbox", "NotificationPreference", "DeviceToken", "Notification";
+COMMIT;

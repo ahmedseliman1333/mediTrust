@@ -12,6 +12,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { createApp } from '../../../dist/http.js';
 import { PrismaClient } from '../../../dist/generated/prisma/client.js';
 import { ExtractionWorker, workerDatabase } from '../../../dist/extraction.js';
+import { NotificationWorker } from '../../../dist/notification-worker.js';
 import { safeImage, sha256 } from '../../../dist/storage.js';
 import sharp from 'sharp';
 
@@ -215,6 +216,41 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     await api('POST', `/operations/support/${request.id}/messages`, ops, 201, { message: 'Synthetic support reply' });
     assert.equal((await api('GET', `/me/support/${request.id}/messages`, clinicalToken, 200))[0].message, 'Synthetic support reply');
     await api('GET', `/me/support/${request.id}/messages`, outsider, 404);
+    const installationId = randomUUID();
+    const initialToken = `synthetic-test-device-${randomUUID()}`;
+    const rotatedToken = `synthetic-rotated-device-${randomUUID()}`;
+    await api('POST', '/me/devices', null, 401, { installationId, token: initialToken, platform: 'android' });
+    await api('POST', '/me/devices', clinicalToken, 201, { installationId, token: initialToken, platform: 'android' });
+    await api('POST', '/me/devices', clinicalToken, 201, { installationId, token: rotatedToken, platform: 'android' });
+    await api('DELETE', `/me/devices/${installationId}`, outsider, 200);
+    assert.equal((await owner.deviceToken.findUniqueOrThrow({ where: { installationId } })).token, rotatedToken);
+    assert.equal(await owner.deviceToken.count({ where: { installationId } }), 1);
+    await api('POST', '/me/notification-preferences', clinicalToken, 201, { type: 'document_rejected', enabled: false });
+    const notifications = await api('GET', '/me/notifications', clinicalToken, 200);
+    assert.deepEqual(new Set(notifications.map(({ type }) => type)), new Set(['document_approved', 'document_rejected', 'doctor_reply', 'support_reply']));
+    const approvalNotice = notifications.find(({ type }) => type === 'document_approved');
+    assert.equal(approvalNotice.resourceId, document.id);
+    await api('GET', `/me/notifications/${approvalNotice.id}`, outsider, 404);
+    await api('POST', `/me/notifications/${approvalNotice.id}/read`, outsider, 404, {});
+    assert.ok((await api('POST', `/me/notifications/${approvalNotice.id}/read`, clinicalToken, 201, {})).readAt);
+    const pushDb = workerDatabase();
+    const delivered = [];
+    try {
+      const push = new NotificationWorker(pushDb, async (token, data) => {
+        delivered.push({ token, data });
+        return 'synthetic-fcm-id';
+      });
+      for (let index = 0; index < 100 && await push.tick(); index++) { /* drain due messages */ }
+      assert.deepEqual(new Set(delivered.map(({ data }) => data.type)), new Set(['document_approved', 'doctor_reply', 'support_reply']));
+      assert.ok(delivered.every(({ token, data }) => token === rotatedToken && Object.keys(data).sort().join(',') === 'eventId,type'));
+      assert.equal(await push.tick(), false);
+      const deletedNotice = await owner.notification.create({ data: { userId: clinical.id, type: 'doctor_reply', resourceId: document.id,
+        eventKey: `expired-${tag}`, availableAt: new Date(Date.now() - 91 * 86_400_000) } });
+      await push.cleanup();
+      assert.equal(await owner.notification.findUnique({ where: { id: deletedNotice.id } }), null);
+    } finally { await pushDb.$disconnect(); }
+    await api('DELETE', `/me/devices/${installationId}`, clinicalToken, 200);
+    assert.equal(await owner.deviceToken.findUnique({ where: { installationId } }), null);
   });
 
   await context.test('browser sign-in uses PKCE, verifies state, and enforces CSRF', async () => {
