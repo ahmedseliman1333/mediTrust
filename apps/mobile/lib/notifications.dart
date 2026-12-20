@@ -16,9 +16,11 @@ const notificationTitles = {
   'support_reply': 'وصل رد من الدعم',
 };
 const notificationPreferenceTitles = {
-  ...notificationTitles,
   'document_approved': 'اعتماد المستندات',
   'document_rejected': 'رفض المستندات',
+  'doctor_reply': 'ردود الطبيب',
+  'appointment_reminder': 'تذكير المواعيد',
+  'support_reply': 'رسائل الدعم',
 };
 
 const _storage = FlutterSecureStorage();
