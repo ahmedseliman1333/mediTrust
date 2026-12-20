@@ -71,6 +71,21 @@ services:
     networks: [worker]
     stop_grace_period: 55s
 
+  notifications:
+    <<: *service-defaults
+    restart: 'no'
+    profiles: [notifications]
+    image: ${PORTAL_IMAGE:?Set PORTAL_IMAGE in .env.ec2}
+    command: ['node', 'dist/notification-main.js']
+    env_file: ./infra/ec2/env/notifications.env
+    environment:
+      NODE_ENV: production
+      AWS_EC2_METADATA_DISABLED: 'true'
+    volumes:
+      - ./infra/ec2/certs/rds-ca.pem:/run/portal/rds-ca.pem:ro
+    networks: [worker]
+    stop_grace_period: 55s
+
   migrate:
     image: ${PORTAL_MIGRATION_IMAGE:?Set PORTAL_MIGRATION_IMAGE in .env.ec2}
     profiles: [migration]

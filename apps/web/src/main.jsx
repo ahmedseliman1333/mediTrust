@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { AccountPage, PlatformAccounts, PlatformActivity, PublicInformation, SupportPage } from "./account-pages.jsx";
 import "./styles.css";
 import "./workspace.css";
+import { NotificationsPage } from "./notifications.jsx";
 import {
   Activity,
   PersonalOverview,
@@ -1649,6 +1650,7 @@ function Portal() {
               <Activity items={activity} />
             </>
           )}
+          {page === "notifications" && <NotificationsPage api={api} navigate={navigate} />}
           {page === "tasks" && (
             <TaskCenter
               tasks={tasks}

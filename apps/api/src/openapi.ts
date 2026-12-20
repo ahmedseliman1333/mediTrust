@@ -88,6 +88,12 @@ export const openApi = {
     },
   },
   paths: {
+    '/me/devices': { post: operation('Register or refresh a device for this account', object({ installationId: uuid, platform: string, lastSeen: date }), { created: true, body: object({ installationId: uuid, token: string, platform: { ...string, enum: ['android', 'ios', 'web'] } }) }) },
+    '/me/devices/{installationId}': { delete: operation('Unregister an owned installation', object({ removed: { type: 'boolean' } }), { params: ['installationId'] }) },
+    '/me/notification-preferences': { get: operation('List notification preferences', rows(object({ type: string, enabled: { type: 'boolean' } }))), post: operation('Update a notification category preference', object({ type: string, enabled: { type: 'boolean' } }), { created: true, body: object({ type: string, enabled: { type: 'boolean' } }) }) },
+    '/me/notifications': { get: operation('List owned notifications', rows(object({ id: uuid, type: string, resourceId: uuid, availableAt: date, readAt: nullableDate }))) },
+    '/me/notifications/{id}': { get: operation('Resolve an owned notification', object({ id: uuid, type: string, resourceId: uuid, availableAt: date, readAt: nullableDate }), { params: ['id'] }) },
+    '/me/notifications/{id}/read': { post: operation('Mark an owned notification read', object({ id: uuid, type: string, resourceId: uuid, availableAt: date, readAt: nullableDate }), { params: ['id'], created: true }) },
     '/operations/doctors/{doctorId}/state': { post: operation('Enable or disable an existing doctor with recent operator MFA', object({ userId: uuid, enabled: { type: 'boolean' } }), { params: ['doctorId'], body: object({ enabled: { type: 'boolean' } }), created: true }) },
     '/operations/doctors/{doctorId}/patients/{patientId}/state': { post: operation('Assign or revoke a patient with recent operator MFA', doctorAssignment, { params: ['doctorId', 'patientId'], body: object({ active: { type: 'boolean' } }), created: true }) },
     '/doctor/patients': { get: operation('List active assignments for the authenticated doctor with MFA', rows(doctorAssignment)) },

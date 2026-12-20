@@ -1,0 +1,16 @@
+[Unit]
+Description=mediTrust notification delivery worker
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/meditrust
+ExecStart=/usr/bin/docker compose --env-file .env.ec2 -f compose.ec2.yaml --profile notifications up --no-deps --no-build --abort-on-container-exit --exit-code-from notifications notifications
+ExecStop=/usr/bin/docker compose --env-file .env.ec2 -f compose.ec2.yaml --profile notifications stop -t 55 notifications
+Restart=always
+RestartSec=10
+TimeoutStopSec=70
+
+[Install]
+WantedBy=multi-user.target
