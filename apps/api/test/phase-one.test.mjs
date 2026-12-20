@@ -159,6 +159,37 @@ test('membership and medical API on PostgreSQL, with signed identities and local
     await owner.user.update({ where: { subject: operator.subject }, data: { platformRole: 'OPERATOR' } });
   });
 
+  await context.test('doctor permissions and assignments require operator MFA and isolate patients', async () => {
+    const doctorIdentity = identity('doctor');
+    const doctorToken = await token(doctorIdentity, { mfa: true });
+    const doctor = await api('POST', '/individuals/register', doctorToken, 201);
+    const patient = await api('GET', '/me', person, 200);
+    const unrelated = await api('GET', '/me', outsider, 200);
+    const doctorPath = `/operations/doctors/${doctor.id}`;
+    const assignmentPath = `${doctorPath}/patients/${patient.patientId}/state`;
+    await api('GET', '/doctor/patients', null, 401);
+    await api('GET', '/doctor/patients', doctorToken, 403);
+    await api('POST', `${doctorPath}/state`, adminA, 403, { enabled: true });
+    await api('POST', `${doctorPath}/state`, await token(operator), 403, { enabled: true });
+    await api('POST', `${doctorPath}/state`, ops, 201, { enabled: true });
+    await api('POST', assignmentPath, adminA, 403, { active: true });
+    await api('POST', assignmentPath, ops, 201, { active: true });
+    await api('POST', assignmentPath, ops, 201, { active: true });
+    const assignments = await api('GET', '/doctor/patients', doctorToken, 200);
+    assert.deepEqual(assignments.map(({ patientId }) => patientId), [patient.patientId]);
+    assert.ok(!assignments.some(({ patientId }) => patientId === unrelated.patientId));
+    await api('GET', '/doctor/patients', await token(doctorIdentity), 403);
+    await api('GET', '/doctor/patients', adminA, 403);
+    assert.equal(await runtime.doctorAssignment.count(), 0);
+    await api('POST', assignmentPath, ops, 201, { active: false });
+    assert.deepEqual(await api('GET', '/doctor/patients', doctorToken, 200), []);
+    await api('POST', assignmentPath, ops, 201, { active: true });
+    await api('POST', `${doctorPath}/state`, ops, 201, { enabled: false });
+    await api('GET', '/doctor/patients', doctorToken, 403);
+    await api('POST', `${doctorPath}/state`, ops, 201, { enabled: true });
+    assert.deepEqual(await api('GET', '/doctor/patients', doctorToken, 200), []);
+  });
+
   await context.test('browser sign-in uses PKCE, verifies state, and enforces CSRF', async () => {
     browserAccessToken = person;
     const login = await fetch(`${base}/auth/login?mode=individual`, { redirect: 'manual' });

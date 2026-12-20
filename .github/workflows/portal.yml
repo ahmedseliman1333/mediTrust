@@ -33,6 +33,15 @@ jobs:
       - run: npm test
       - name: Restore an encrypted backup and verify QR revocation and patient isolation
         run: bash infra/postgres/test-encrypted-restore.sh
+      - name: Verify doctor assignment migration rollback and reapply
+        run: |
+          set -euo pipefail
+          migration=apps/api/prisma/migrations/202612010001_doctor_assignments
+          database() { docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U medical_owner -d medical_portal "$@"; }
+          database < "$migration/rollback.sql"
+          test "$(database -Atc 'SELECT count(*) FROM pg_tables WHERE schemaname = '\''public'\'' AND tablename IN ('\''DoctorProfile'\'', '\''DoctorAssignment'\'')')" = 0
+          database < "$migration/migration.sql"
+          test "$(database -Atc 'SELECT count(*) FROM pg_tables WHERE schemaname = '\''public'\'' AND tablename IN ('\''DoctorProfile'\'', '\''DoctorAssignment'\'')')" = 2
       - name: Remove the disposable test database
         if: always()
         run: docker compose down --volumes

@@ -37,6 +37,7 @@ model User {
   memberships    Membership[]
   requests       Company[]
   supportRequests SupportRequest[]
+  doctorProfile DoctorProfile?
 }
 
 enum SupportKind {
@@ -73,6 +74,26 @@ model PatientProfile {
   documents Document[]
   emergency EmergencyProfile?
   tasks     PersonalTask[]
+  doctorAssignments DoctorAssignment[]
+}
+
+model DoctorProfile {
+  userId      String @id @db.Uuid
+  user        User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enabled     Boolean @default(true)
+  assignments DoctorAssignment[]
+}
+
+model DoctorAssignment {
+  doctorId   String @db.Uuid
+  patientId  String @db.Uuid
+  doctor     DoctorProfile @relation(fields: [doctorId], references: [userId], onDelete: Cascade)
+  patient    PatientProfile @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  assignedAt DateTime @default(now())
+  revokedAt  DateTime?
+
+  @@id([doctorId, patientId])
+  @@index([patientId, revokedAt])
 }
 
 enum TaskKind {

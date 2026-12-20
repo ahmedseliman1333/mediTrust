@@ -9,7 +9,8 @@ const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? valu
 const accountFields = { id: true, email: true, displayName: true, platformRole: true, disabledAt: true, createdAt: true } as const;
 const requestFields = { id: true, kind: true, message: true, status: true, createdAt: true } as const;
 const platformActions = ['company.requested', 'company.activated', 'company.settings.updated', 'invitation.created',
-  'invitation.revoked', 'invitation.accepted', 'membership.ended', 'platform.account.disabled', 'platform.account.enabled', 'support.status.changed'];
+  'invitation.revoked', 'invitation.accepted', 'membership.ended', 'platform.account.disabled', 'platform.account.enabled', 'support.status.changed',
+  'doctor.enabled', 'doctor.disabled', 'doctor.patient.assigned', 'doctor.patient.revoked'];
 
 class ProfileDto {
   @Transform(trim) @IsString() @MinLength(1) @MaxLength(80) @Matches(/^[^\p{C}]+$/u) displayName!: string;
