@@ -215,8 +215,19 @@ export class PatientData {
     return this.storage.read(file.objectKey, file.sha256);
   }
 
+  async imageInScope(tx: Prisma.TransactionClient, userId: string, patientId: string, id: string) {
+    const document = await tx.document.findFirst({ where: { id, patientId }, select: { objectKey: true, sha256: true } });
+    if (!document) throw new NotFoundException();
+    const bytes = await this.storage.read(document.objectKey, document.sha256);
+    await patientAudit(tx, userId, id, 'medical.document.read');
+    return bytes;
+  }
+
   review(userId: string, id: string, version: number, rows: EntryInput[] | null) {
-    return this.scoped(userId, async (tx, patientId) => {
+    return this.scoped(userId, (tx, patientId) => this.reviewInScope(tx, userId, patientId, id, version, rows));
+  }
+
+  async reviewInScope(tx: Prisma.TransactionClient, userId: string, patientId: string, id: string, version: number, rows: EntryInput[] | null) {
       const doc = await tx.document.findFirst({ where: { id, patientId }, select: docSelect });
       if (!doc) throw new NotFoundException();
       const kind = doc.kind === 'PRESCRIPTION' ? 'MEDICATION' : 'LAB_RESULT';
@@ -235,6 +246,5 @@ export class PatientData {
       })) });
       await patientAudit(tx, userId, id, rows ? 'medical.document.approved' : 'medical.document.rejected');
       return tx.document.findUniqueOrThrow({ where: { id }, select: docSelect });
-    });
   }
 }

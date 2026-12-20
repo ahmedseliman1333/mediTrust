@@ -54,6 +54,9 @@ const platformAccount = object({ id: uuid, email, displayName: { ...string, null
   platformRole: { ...string, enum: ['USER', 'OPERATOR'] }, disabledAt: nullableDate, createdAt: date });
 const taskKind = { ...string, enum: ['APPOINTMENT', 'FOLLOW_UP', 'DOCUMENT', 'OTHER'] };
 const doctorAssignment = object({ doctorId: uuid, patientId: uuid, assignedAt: date, revokedAt: nullableDate });
+const messageInput = object({ message: { ...string, minLength: 1, maxLength: 2000 } });
+const doctorMessage = object({ id: uuid, doctorId: uuid, patientId: uuid, message: string, createdAt: date });
+const supportMessage = object({ id: uuid, requestId: uuid, authorId: uuid, message: string, createdAt: date });
 const taskInput = { kind: taskKind, title: { ...string, minLength: 1, maxLength: 180 }, dueAt: date };
 const task = object({ id: uuid, ...taskInput, completedAt: nullableDate });
 const branding = { portalLabel: { ...string, nullable: true, maxLength: 100 }, supportEmail: { ...email, nullable: true },
@@ -88,6 +91,14 @@ export const openApi = {
     '/operations/doctors/{doctorId}/state': { post: operation('Enable or disable an existing doctor with recent operator MFA', object({ userId: uuid, enabled: { type: 'boolean' } }), { params: ['doctorId'], body: object({ enabled: { type: 'boolean' } }), created: true }) },
     '/operations/doctors/{doctorId}/patients/{patientId}/state': { post: operation('Assign or revoke a patient with recent operator MFA', doctorAssignment, { params: ['doctorId', 'patientId'], body: object({ active: { type: 'boolean' } }), created: true }) },
     '/doctor/patients': { get: operation('List active assignments for the authenticated doctor with MFA', rows(doctorAssignment)) },
+    '/doctor/patients/{patientId}/documents': { get: operation('List documents for an assigned patient', rows(object({ id: uuid, kind: string, status: string, version, draft: { type: 'object', nullable: true }, createdAt: date })), { params: ['patientId'] }) },
+    '/doctor/patients/{patientId}/documents/{id}/image': { get: { summary: 'Read an assigned patient document image', parameters: ['patientId', 'id'].map(pathId), responses: { 200: { description: 'Document image', content: { 'image/jpeg': { schema: { type: 'string', format: 'binary' } } } }, ...errors } } },
+    '/doctor/patients/{patientId}/documents/{id}/approve': { post: operation('Approve a document for an assigned patient', document, { params: ['patientId', 'id'], created: true, body: object({ version, rows: rows(entry) }) }) },
+    '/doctor/patients/{patientId}/documents/{id}/reject': { post: operation('Reject a document for an assigned patient', document, { params: ['patientId', 'id'], created: true, body: object({ version }) }) },
+    '/doctor/patients/{patientId}/messages': { post: operation('Reply to an assigned patient', doctorMessage, { params: ['patientId'], created: true, body: messageInput }) },
+    '/me/doctor-messages': { get: operation('List replies addressed to the patient', rows(doctorMessage)) },
+    '/me/support/{id}/messages': { get: operation('Read replies to an owned support request', rows(supportMessage), { params: ['id'] }) },
+    '/operations/support/{id}/messages': { get: operation('Read support replies as an operator', rows(supportMessage), { params: ['id'] }), post: operation('Reply to a support request', supportMessage, { params: ['id'], created: true, body: messageInput }) },
     '/health': { get: operation('API and database readiness', object({ status: { type: 'string', enum: ['ok'] } }), { public: true }) },
     '/auth/login': { get: { summary: 'Begin browser OIDC and PKCE sign-in', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors },
       parameters: [{ name: 'mode', in: 'query', schema: { ...string, enum: ['individual', 'company', 'operations'] } },

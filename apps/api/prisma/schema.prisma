@@ -60,6 +60,7 @@ model SupportRequest {
   message   String
   status    SupportStatus @default(OPEN)
   createdAt DateTime      @default(now())
+  replies   SupportMessage[]
 
   @@index([userId, createdAt])
   @@index([status, createdAt])
@@ -91,9 +92,32 @@ model DoctorAssignment {
   patient    PatientProfile @relation(fields: [patientId], references: [id], onDelete: Cascade)
   assignedAt DateTime @default(now())
   revokedAt  DateTime?
+  messages   DoctorMessage[]
 
   @@id([doctorId, patientId])
   @@index([patientId, revokedAt])
+}
+
+model DoctorMessage {
+  id         String @id @default(uuid()) @db.Uuid
+  doctorId   String @db.Uuid
+  patientId  String @db.Uuid
+  assignment DoctorAssignment @relation(fields: [doctorId, patientId], references: [doctorId, patientId], onDelete: Cascade)
+  message    String
+  createdAt  DateTime @default(now())
+
+  @@index([patientId, createdAt])
+}
+
+model SupportMessage {
+  id        String @id @default(uuid()) @db.Uuid
+  requestId String @db.Uuid
+  request   SupportRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  authorId  String @db.Uuid
+  message   String
+  createdAt DateTime @default(now())
+
+  @@index([requestId, createdAt])
 }
 
 enum TaskKind {

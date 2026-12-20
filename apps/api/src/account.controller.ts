@@ -33,6 +33,10 @@ class SupportStateDto {
   @IsIn(['OPEN', 'IN_PROGRESS', 'RESOLVED']) status!: SupportStatus;
 }
 
+class SupportMessageDto {
+  @Transform(trim) @IsString() @MinLength(1) @MaxLength(2000) message!: string;
+}
+
 @Controller()
 @UseGuards(OidcGuard)
 export class AccountController {
@@ -105,6 +109,38 @@ export class AccountController {
       select: { ...requestFields, user: { select: { email: true } } },
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }], take: 100,
     }));
+  }
+
+  @Get('me/support/:id/messages')
+  async supportMessages(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
+    const user = await this.accounts.current(identity);
+    return this.supportScope('medical.support_user_id', user.id, async (tx) => {
+      const request = await tx.supportRequest.findFirst({ where: { id, userId: user.id }, select: { id: true } });
+      if (!request) throw new NotFoundException();
+      return tx.supportMessage.findMany({ where: { requestId: id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100 });
+    });
+  }
+
+  @Get('operations/support/:id/messages')
+  async operatorSupportMessages(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string) {
+    await this.operator(identity);
+    return this.supportScope('medical.support_operator', 'yes', async (tx) => {
+      const request = await tx.supportRequest.findUnique({ where: { id }, select: { id: true } });
+      if (!request) throw new NotFoundException();
+      return tx.supportMessage.findMany({ where: { requestId: id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100 });
+    });
+  }
+
+  @Post('operations/support/:id/messages')
+  async reply(@CurrentIdentity() identity: Identity, @Param('id', ParseUUIDPipe) id: string, @Body() input: SupportMessageDto) {
+    const actor = await this.operator(identity, true);
+    return this.supportScope('medical.support_operator', 'yes', async (tx) => {
+      const request = await tx.supportRequest.findUnique({ where: { id }, select: { id: true } });
+      if (!request) throw new NotFoundException();
+      const message = await tx.supportMessage.create({ data: { requestId: id, authorId: actor.id, message: input.message } });
+      await tx.auditEvent.create({ data: { actorId: actor.id, resourceId: message.id, action: 'support.message.created' } });
+      return message;
+    });
   }
 
   @Post('operations/support/:id/state')
