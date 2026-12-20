@@ -14,6 +14,7 @@ import { PatientData } from './patient-data.js';
 import { BrowserAuth } from './web-auth.js';
 import { openApi } from './openapi.js';
 import { AccountController } from './account.controller.js';
+import { DoctorController } from './doctor.controller.js';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
 
@@ -168,6 +169,6 @@ export class PortalController {
   }
 }
 
-@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController],
+@Module({ controllers: [PublicController, PortalController, MedicalController, EmergencyController, BrowserAuth, AccountController, DoctorController],
   providers: [Db, Accounts, OidcGuard, Companies, InvitationsMail, PatientData, Emergency] })
 export class AppModule {}

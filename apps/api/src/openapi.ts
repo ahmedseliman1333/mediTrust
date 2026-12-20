@@ -53,6 +53,7 @@ const supportRequest = { id: uuid, ...supportInput, status: supportStatus, creat
 const platformAccount = object({ id: uuid, email, displayName: { ...string, nullable: true },
   platformRole: { ...string, enum: ['USER', 'OPERATOR'] }, disabledAt: nullableDate, createdAt: date });
 const taskKind = { ...string, enum: ['APPOINTMENT', 'FOLLOW_UP', 'DOCUMENT', 'OTHER'] };
+const doctorAssignment = object({ doctorId: uuid, patientId: uuid, assignedAt: date, revokedAt: nullableDate });
 const taskInput = { kind: taskKind, title: { ...string, minLength: 1, maxLength: 180 }, dueAt: date };
 const task = object({ id: uuid, ...taskInput, completedAt: nullableDate });
 const branding = { portalLabel: { ...string, nullable: true, maxLength: 100 }, supportEmail: { ...email, nullable: true },
@@ -84,6 +85,9 @@ export const openApi = {
     },
   },
   paths: {
+    '/operations/doctors/{doctorId}/state': { post: operation('Enable or disable an existing doctor with recent operator MFA', object({ userId: uuid, enabled: { type: 'boolean' } }), { params: ['doctorId'], body: object({ enabled: { type: 'boolean' } }), created: true }) },
+    '/operations/doctors/{doctorId}/patients/{patientId}/state': { post: operation('Assign or revoke a patient with recent operator MFA', doctorAssignment, { params: ['doctorId', 'patientId'], body: object({ active: { type: 'boolean' } }), created: true }) },
+    '/doctor/patients': { get: operation('List active assignments for the authenticated doctor with MFA', rows(doctorAssignment)) },
     '/health': { get: operation('API and database readiness', object({ status: { type: 'string', enum: ['ok'] } }), { public: true }) },
     '/auth/login': { get: { summary: 'Begin browser OIDC and PKCE sign-in', security: [], responses: { 302: { description: 'Redirect to the identity provider' }, ...errors },
       parameters: [{ name: 'mode', in: 'query', schema: { ...string, enum: ['individual', 'company', 'operations'] } },
